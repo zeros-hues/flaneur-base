@@ -1,0 +1,264 @@
+/* Design system — Direction A: Field Dossier (Luminous Edition — flat ink-on-paper editorial modernism).
+ * Bright Luminous Ivory ground (#FCFBF8 -> #F8F6F0), Warm Ivory ~90% Dossier surface,
+ * Deep Charcoal human ink (#1A1A1A), Archival Cobalt system ink (#1B4F9C),
+ * Bright Sunlit Yellow highlight (#FFD43B), and rationed Vermilion dry-ink seals (#D9381E).
+ */
+:root {
+  /* Core palette (Direction A — Field Dossier, Luminous Edition) */
+  --paper: #FCFBF8;
+  --paper-ground: linear-gradient(180deg, #FCFBF8 0%, #F8F6F0 100%);
+  --linen: #F0ECE2;
+  --paper-raised: #F4F0E6;
+  --surface-dossier: linear-gradient(180deg, rgba(246, 243, 235, 0.92) 0%, rgba(240, 236, 226, 0.88) 100%);
+  --surface: var(--paper);
+  --ink: #1A1A1A;
+  --ink-quiet: #57554F;
+  --ink-faint: #DCD8CE;
+  --hairline: rgba(26, 26, 26, 0.10);
+  --hairline-subtle: rgba(26, 26, 26, 0.08);
+  --hairline-strong: rgba(26, 26, 26, 0.18);
+  --margin-text: #65625B;
+  --nav-active: #1B4F9C;
+
+  /* Semantic roles */
+  --ink-blue: #1B4F9C;
+  --ink-blue-wash: rgba(27, 79, 156, 0.09);
+  --ink-blue-soft: rgba(27, 79, 156, 0.15);
+  --ink-blue-hairline: rgba(27, 79, 156, 0.55);
+  --highlight: #FFD43B;
+  --highlight-wash: rgba(255, 212, 59, 0.42);
+  --signal-red: #D9381E;
+  --signal-red-soft: rgba(217, 56, 30, 0.06);
+  /* Reserved Vermilion seal / active dot / terminal period accent. */
+  --accent: var(--signal-red);
+
+  --measure: 68ch;
+  /* Font variables are set by next/font in app/layout.tsx. */
+  --serif: var(--font-lora), Georgia, serif;
+  --sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Registers */
+  --leading-archive: 1.38;
+  --leading-reading: 1.72;
+  --tracking-archive: -0.01em;
+
+  /* Motion — critically damped paper physics */
+  --motion-instant: 120ms;
+  --motion-utility: 160ms;
+  --motion-micro: 180ms;
+  --motion-soft: 220ms;
+  --motion-spatial: 340ms;
+  --motion-layout: 360ms;
+  --motion-page: var(--motion-spatial);
+  --motion-reading: 380ms;
+  --motion-discovery: 720ms;
+  --motion-reveal: var(--motion-discovery);
+  --ease-paper: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-arrive: var(--ease-paper);
+  --ease-depart: cubic-bezier(0.55, 0.055, 0.675, 0.19);
+  --ease-reading: var(--ease-paper);
+  --ease-ink: var(--ease-paper);
+
+  /* Ultra-light 120gsm cotton paper fractal grain (applied at opacity 0.025 + multiply in frame.css). */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.22 0 0 0 0 0.20 0 0 0 0 0.16 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+
+  /* Scale */
+  --text-small: 0.8125rem;
+  --text-body: 1rem;
+  --text-reading: 1.1875rem;
+  --text-lead: 1.375rem;
+  --text-heading: 1.75rem;
+
+  /* Space */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2.5rem;
+  --space-6: 4rem;
+
+  /* Layout */
+  --margin-width: 280px;
+  --page-width: 1120px;
+  --rule: 1px solid var(--ink-faint);
+  --tracking-caps: 0.06em;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Surface sits on html only, so the grain (z-index 40, multiply) paints softly across all content. */
+html {
+  min-height: 100%;
+  background-color: var(--paper);
+  background-image: var(--paper-ground);
+  background-attachment: fixed;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--text-body);
+  line-height: var(--leading-archive);
+  letter-spacing: var(--tracking-archive);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(27, 59, 111, 0.13);
+  color: var(--ink);
+}
+
+input,
+textarea {
+  caret-color: var(--ink);
+}
+
+/* Links carry no colour of their own: semantic colour roles are reserved. */
+a {
+  color: inherit;
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0% 1px;
+  padding-bottom: 1px;
+  transition:
+    background-size var(--motion-instant) var(--ease-depart),
+    color var(--motion-utility) linear;
+}
+@media (hover: hover) and (pointer: fine) {
+  a:hover {
+    background-size: 100% 1px;
+    transition:
+      background-size var(--motion-utility) var(--ease-arrive),
+      color var(--motion-utility) linear;
+  }
+}
+a:focus-visible {
+  outline: none;
+  background-size: 100% 1px;
+}
+a:active {
+  background-size: 100% 1px;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol {
+  margin: 0;
+}
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- Registers ---------------------------------------------------------- */
+
+.quiet {
+  color: var(--ink-quiet);
+}
+.small {
+  font-size: var(--text-small);
+}
+.ink-blue {
+  color: var(--ink-blue);
+}
+.signal-red {
+  color: var(--signal-red);
+}
+
+/* Text-only actions: look like words, never like boxed buttons. */
+.textlink {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0 0 1px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0% 1px;
+  transition:
+    background-size var(--motion-instant) var(--ease-depart),
+    color var(--motion-utility) linear,
+    opacity var(--motion-utility) linear;
+}
+@media (hover: hover) and (pointer: fine) {
+  .textlink:hover:not(:disabled) {
+    background-size: 100% 1px;
+    transition:
+      background-size var(--motion-utility) var(--ease-arrive),
+      color var(--motion-utility) linear,
+      opacity var(--motion-utility) linear;
+  }
+}
+.textlink:focus-visible {
+  outline: none;
+  background-size: 100% 1px;
+}
+.textlink:active:not(:disabled) {
+  color: var(--ink);
+  background-size: 100% 1px;
+}
+.textlink:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- Frame -------------------------------------------------------------- */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--margin-width);
+  gap: var(--space-6);
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-6);
+}
+.page__main {
+  min-width: 0;
+}
+
+@media (max-width: 800px) {
+  .page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+}
+
+.stack > * + * {
+  margin-top: var(--space-3);
+}
+
+/* ---- Shared hairline input (Login, Walk, Review forms) ------------------ */
+
+.search-input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--text-lead);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ink-faint);
+  padding: var(--space-2) 0;
+  outline: none;
+  transition: border-color var(--motion-soft) var(--ease-arrive);
+}
+.search-input::placeholder {
+  color: var(--margin-text);
+}
+.search-input:focus {
+  border-bottom-color: var(--ink);
+}
