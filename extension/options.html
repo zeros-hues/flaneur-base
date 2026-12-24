@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Flaneur</title>
+    <style>
+      :root {
+        --paper: #FCFBF8;
+        --paper-warm: #FAF7EE;
+        --surface: linear-gradient(180deg, #FCFBF8 0%, #FAF7EE 100%);
+        --paper-raised: #FCFBF8;
+        --ink: #1A1A1A;
+        --ink-quiet: #5C5954;
+        --ink-faint: rgba(26, 26, 26, 0.12);
+        --margin-text: #6B6760;
+        --ink-blue: #1B4F9C;
+        --highlight: #FFD43B;
+        --signal-red: #D9381E;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 1.75rem 1.5rem 2.25rem;
+        min-width: 340px;
+        max-width: 540px;
+        background: var(--surface);
+        color: var(--ink);
+        font: 0.9375rem/1.5 "Inter", system-ui, -apple-system, sans-serif;
+        letter-spacing: -0.01em;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        margin-bottom: 1.5rem;
+      }
+      .wordmark {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--ink-quiet);
+        margin: 0;
+      }
+      h2 {
+        margin: 0 0 0.35rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        text-transform: lowercase;
+        color: var(--margin-text);
+      }
+      p {
+        margin: 0 0 0.85rem;
+      }
+      .quiet {
+        color: var(--ink-quiet);
+        font-size: 0.8125rem;
+        line-height: 1.45;
+      }
+      .section {
+        padding-top: 1.35rem;
+        margin-top: 1.35rem;
+        border-top: 1px solid var(--ink-faint);
+      }
+      .section[hidden] {
+        display: none;
+      }
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 0.35rem;
+      }
+      input {
+        width: 100%;
+        font: inherit;
+        color: inherit;
+        caret-color: var(--ink);
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid var(--ink-faint);
+        padding: 0.5rem 0;
+        margin-bottom: 0.75rem;
+        outline: none;
+        transition: border-color 150ms ease;
+      }
+      input:focus {
+        border-bottom-color: var(--ink);
+      }
+      .textlink {
+        appearance: none;
+        background: none;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        font-size: 0.8125rem;
+        color: var(--ink);
+        cursor: pointer;
+        transition: opacity 150ms ease, color 150ms ease;
+      }
+      .textlink:focus-visible {
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .textlink:hover {
+          text-decoration: underline;
+          text-underline-offset: 0.2em;
+        }
+      }
+      .textlink:disabled {
+        opacity: 0.45;
+        cursor: default;
+        text-decoration: none;
+      }
+      .queue-row {
+        padding: 0.75rem 0;
+        border-top: 1px solid var(--ink-faint);
+      }
+      .queue-row:first-child {
+        border-top: 0;
+        padding-top: 0.25rem;
+      }
+      .queue-row p {
+        margin: 0 0 0.35rem;
+      }
+      .queue-title {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--ink);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <p class="wordmark">flaneur</p>
+    </header>
+    <form>
+      <h2>access</h2>
+      <p class="quiet">The capture secret from your Flaneur setup. Press Enter to save.</p>
+      <input id="secret" type="password" autocomplete="off" aria-label="Capture secret" autofocus />
+      <p id="status" class="quiet" aria-live="polite"></p>
+    </form>
+    <section class="section" aria-label="Ambient enrichment">
+      <div class="section-head">
+        <h2>ambient enrichment</h2>
+        <button id="ambient-toggle" type="button" class="textlink" aria-pressed="false">off</button>
+      </div>
+      <p class="quiet">
+        When enabled, visiting a LinkedIn profile of someone already in Flaneur quietly enriches their About, Experience, Education, and portrait. Never captures strangers, never pops up Le Billet, and never moves dormant connections into your Stamped Trail.
+      </p>
+      <div id="ambient-log" aria-live="polite"></div>
+    </section>
+    <section class="section" aria-label="Waiting captures">
+      <div class="section-head">
+        <h2>waiting captures</h2>
+        <button id="refresh" type="button" class="textlink">refresh status</button>
+      </div>
+      <p class="quiet">Queued captures stay on this device until Flaneur confirms saving them. Updating access does not automatically retry blocked captures.</p>
+      <div id="queue" aria-live="polite"></div>
+    </section>
+    <section id="media-section" class="section" aria-label="Selected images" hidden>
+      <h2>selected images</h2>
+      <p class="quiet">Image preservation runs separately from text saves. Local cancellation stops uploads on this device without claiming remote erasure.</p>
+      <div id="media-queue" aria-live="polite"></div>
+    </section>
+    <script src="options.js"></script>
+  </body>
+</html>
