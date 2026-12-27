@@ -8,6 +8,7 @@ import { searchDormantArchive } from "../retrieval/postgres-semantic";
 import type { DormantMatchItem } from "./blocks";
 import { memoryQuery } from "./memory";
 import { memoryLabelsInTransaction } from "./postgres-labels";
+import { visiblePrincipals, type SessionContext } from "../session/tenancy";
 
 function sanitizeDormantCopy(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -19,7 +20,8 @@ function sanitizeDormantCopy(raw: string | null | undefined): string {
 }
 
 /** Planner receives query/reference only. Stored evidence is displayed locally, not sent for synthesis. */
-export async function runMemoryQuery(question: string) {
+export async function runMemoryQuery(question: string, session?: SessionContext) {
+  const principals = session ? visiblePrincipals(session) : undefined;
   const block = await memoryQuery(question, new Date().toISOString(), {
     planner: {
       async plan(instructions, input) {
@@ -42,12 +44,12 @@ export async function runMemoryQuery(question: string) {
         return JSON.stringify(buildFallbackResurfacePlan(question));
       },
     },
-    reader: postgresRetrievalReader(sql),
+    reader: postgresRetrievalReader(sql, principals),
     async labels(ids) {
       if (!ids.length) return [];
       const result = await sql.begin("isolation level read committed read only", async (tx) => {
         await tx`set local statement_timeout = '10s'`;
-        return { rows: await memoryLabelsInTransaction(tx, ids) };
+        return { rows: await memoryLabelsInTransaction(tx, ids, principals) };
       });
       return result.rows;
     },
@@ -58,7 +60,7 @@ export async function runMemoryQuery(question: string) {
     try {
       const hits = await sql.begin("isolation level read committed read only", async (tx) => {
         await tx`set local statement_timeout = '5s'`;
-        return searchDormantArchive(tx, question, { limit: 6 });
+        return searchDormantArchive(tx, question, { limit: 6, allowedPrincipals: principals });
       });
       dormant_matches = hits
         .map((hit) => {

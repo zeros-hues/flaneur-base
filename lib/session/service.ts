@@ -2,7 +2,13 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 
 export const SESSION_COOKIE_V2 = "__Host-flaneur-session";
-export interface SessionGrant { principalId: string; permission: "read" | "write" }
+export type SessionRole = "owner" | "guest";
+export interface SessionGrant {
+  principalId: string;
+  permission: "read" | "write";
+  role?: SessionRole;
+  displayName?: string | null;
+}
 export interface SessionRecord extends SessionGrant { id: string; tokenHash: string; ttlSeconds: number }
 export interface SessionStore {
   create(record: SessionRecord): Promise<{ expiresAt: string }>;
@@ -11,8 +17,13 @@ export interface SessionStore {
   revoke(tokenHash: string): Promise<void>;
   revokeAll(principalId: string): Promise<void>;
 }
-const issueSchema = z.object({ principalId: z.uuid(), permission: z.enum(["read", "write"]),
-  ttlSeconds: z.number().int().min(60).max(2592000).default(604800) }).strict();
+const issueSchema = z.object({
+  principalId: z.uuid(),
+  permission: z.enum(["read", "write"]),
+  role: z.enum(["owner", "guest"]).default("owner"),
+  displayName: z.string().trim().min(1).max(40).nullable().optional(),
+  ttlSeconds: z.number().int().min(60).max(2592000).default(604800),
+}).strict();
 function hashToken(raw: unknown) {
   if (typeof raw !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(raw)) return null;
   const bytes = Buffer.from(raw, "base64url");
@@ -33,7 +44,12 @@ export async function authenticateSession(raw: unknown, store: SessionStore, req
   if (!hash) return null;
   const grant = await store.lookup(hash);
   if (!grant || (required === "write" && grant.permission !== "write")) return null;
-  return z.object({ principalId: z.uuid(), permission: z.enum(["read", "write"]) }).strict().parse(grant);
+  return z.object({
+    principalId: z.uuid(),
+    permission: z.enum(["read", "write"]),
+    role: z.enum(["owner", "guest"]).optional(),
+    displayName: z.string().nullable().optional(),
+  }).strict().parse(grant);
 }
 export async function revokeSession(raw: unknown, store: SessionStore) {
   const hash = hashToken(raw);

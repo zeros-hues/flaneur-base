@@ -58,6 +58,8 @@ export interface Request {
   encounteredBetween?: { start: string; end: string };
   /** Reflection coverage describes a defined population, never a nearest-neighbour sample. */
   population?: { defined: boolean; total: number; indexed: number };
+  /** Multi-tenant visibility filter: when set, reader restricts object_ref rows to these principals. */
+  allowedPrincipals?: string[];
   semanticScorer?: import("./semantic-types").SemanticScorer;
   patternInputData?: PatternInputPerson[];
 }

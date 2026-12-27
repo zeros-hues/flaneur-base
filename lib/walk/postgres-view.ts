@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { DEMO_SNAPSHOT_PRINCIPAL_ID } from "../session/tenancy";
 import { contextualCandidatesTransaction } from "./postgres-contextual";
 import { loadWalkSessionTransaction } from "./postgres-sessions";
 import { presentWalk,type WalkRead } from "./view";
@@ -11,7 +12,10 @@ export async function readWalkViewTransaction(tx:postgres.TransactionSql,ownerId
  const session=await loadWalkSessionTransaction(tx,current.id,ownerId);
  const shown=await tx`select e.stop_id from public.attention_event e join public.walk_stop t on t.id=e.stop_id
    where t.session_id=${session.id} and e.kind='shown'`;
- return presentWalk(session,await contextualCandidatesTransaction(tx),new Set(shown.map(row=>row.stop_id)));
+ const principals = ownerId.toLowerCase() === DEMO_SNAPSHOT_PRINCIPAL_ID
+   ? [DEMO_SNAPSHOT_PRINCIPAL_ID]
+   : [DEMO_SNAPSHOT_PRINCIPAL_ID, ownerId.toLowerCase()];
+ return presentWalk(session,await contextualCandidatesTransaction(tx, principals),new Set(shown.map(row=>row.stop_id)));
 }
 export function postgresWalkView(connection:ReturnType<typeof postgres>){
  return async(ownerId:string)=>{

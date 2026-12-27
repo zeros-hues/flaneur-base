@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "The Walk · Flaneur" };
 export const dynamic = "force-dynamic";
 
 export default async function WalkPage() {
-  await requireSession();
+  await requireSession({ nextPath: "/walk" });
   return (
     <main className="walk-page">
       <Walk />

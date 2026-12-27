@@ -1,7 +1,7 @@
 // Earlier Person projections are displayed only as labelled historical context.
 // Phase 1 Holistic Person Synthesis (`synthesis:person_profile_v1`) is loaded strictly from
 // append-only `observation(truth_layer='inferred')` and never merged into user/source truth.
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { captureSpecimen, education, note, objectRef, organisation, person, role } from "@/db/schema";
 import { db, sql as directSql } from "@/lib/db";
 import { postgresUserNoteReader } from "@/lib/notes/postgres-read";
@@ -19,7 +19,7 @@ export interface LoadedPersonSynthesis {
   stale?: boolean;
 }
 
-export async function loadPerson(id: string) {
+export async function loadPerson(id: string, allowedPrincipals?: string[] | null) {
   const [p] = await db
     .select({
       id: person.id,
@@ -35,6 +35,7 @@ export async function loadPerson(id: string) {
       archivedAt: objectRef.archivedAt,
       attentionTier: objectRef.attentionTier,
       promotedAt: objectRef.promotedAt,
+      ownerPrincipalId: objectRef.ownerPrincipalId,
     })
     .from(person)
     .innerJoin(objectRef, eq(objectRef.id, person.id))
@@ -42,6 +43,7 @@ export async function loadPerson(id: string) {
       and(
         eq(person.id, id),
         eq(objectRef.kind, "person"),
+        ...(allowedPrincipals?.length ? [inArray(objectRef.ownerPrincipalId, allowedPrincipals)] : []),
         sql`not exists(select 1 from public.object_alias a where a.former_object_id=${person.id})`,
       ),
     );

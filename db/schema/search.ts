@@ -8,4 +8,5 @@ export const savedQuery = pgTable("saved_query", {
   routedJson: jsonb("routed_json").notNull(),
   lastRunAt: timestamptz("last_run_at"),
   lastResultPersonIds: uuid("last_result_person_ids").array(),
+  ownerPrincipalId: uuid("owner_principal_id").notNull().default("00000000-0000-4000-8000-000000000000"),
 });

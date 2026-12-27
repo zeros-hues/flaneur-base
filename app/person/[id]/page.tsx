@@ -12,6 +12,7 @@ import { ProfileRelationships } from "@/components/inspection/ProfileRelationshi
 import { AuthorshipRelationships } from "@/components/inspection/AuthorshipRelationships";
 import { ConceptRelationships } from "@/components/inspection/ConceptRelationships";
 import { requireSession } from "@/lib/auth";
+import { visiblePrincipals } from "@/lib/session/tenancy";
 import { loadPerson } from "@/lib/views/person";
 import { buildPersonViewModel } from "@/lib/person/view-model";
 import { safeSourceUrl } from "@/lib/inspection/source";
@@ -26,8 +27,8 @@ export const metadata = { title: "Person · flaneur" };
 export const dynamic = "force-dynamic";
 
 export default async function PersonPage({ params, searchParams }: TrailParams) {
-  await requireSession();
   const { id } = await params;
+  const session = await requireSession({ nextPath: `/person/${id}` });
   if (!z.uuid().safeParse(id).success) notFound();
   let query;
   try {
@@ -37,7 +38,7 @@ export default async function PersonPage({ params, searchParams }: TrailParams) 
   }
   let view, trail;
   try {
-    [view, trail] = await Promise.all([loadPerson(id), readTrail("person", id, query)]);
+    [view, trail] = await Promise.all([loadPerson(id, visiblePrincipals(session)), readTrail("person", id, query)]);
   } catch {
     return (
       <main className="sheet">

@@ -25,7 +25,24 @@ export function ownerSessionRuntime(stores: { sessions: SessionStore; throttle: 
       handleSession: sessionHandler(stores.sessions, provider, { origin, ownerPrincipalId, allowLogin }),
       async authorize(request: Request, required: "read" | "write" = "write") {
         const grant = await authenticateSession(sessionCookie(request), stores.sessions, required);
-        return !!grant && grant.principalId.toLowerCase() === ownerPrincipalId;
+        return !!grant && grant.role !== "guest" && grant.principalId.toLowerCase() === ownerPrincipalId;
+      },
+      async resolveSession(request: Request, required: "read" | "write" = "read") {
+        const grant = await authenticateSession(sessionCookie(request), stores.sessions, required);
+        if (!grant) return null;
+        if (grant.role === "guest") {
+          return {
+            principalId: grant.principalId.toLowerCase(),
+            role: "guest" as const,
+            displayName: grant.displayName ?? null,
+          };
+        }
+        if (grant.principalId.toLowerCase() !== ownerPrincipalId) return null;
+        return {
+          principalId: ownerPrincipalId,
+          role: "owner" as const,
+          displayName: grant.displayName ?? "Owner",
+        };
       },
     };
   } catch { throw new Error("OWNER_SESSION_CONFIGURATION_INVALID"); }

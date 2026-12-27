@@ -13,19 +13,30 @@ export function postgresSessionStore(connection: ReturnType<typeof postgres>): S
   }
   return {
     create: (record) => write(async (sql) => {
+      const role = record.role ?? "owner";
+      const displayName = record.displayName ?? null;
       const [row] = await sql`with session_clock as (select clock_timestamp() as now)
-        insert into auth.session (id, token_hash, principal_id, permission, created_at, expires_at)
-        select ${record.id}, ${record.tokenHash}, ${record.principalId}, ${record.permission}, now,
+        insert into auth.session (id, token_hash, principal_id, permission, role, display_name, last_seen_at, created_at, expires_at)
+        select ${record.id}, ${record.tokenHash}, ${record.principalId}, ${record.permission}, ${role}, ${displayName}, now, now,
           now + (${record.ttlSeconds} * interval '1 second') from session_clock returning expires_at`;
       return { expiresAt: databaseTimestamp(row!.expires_at).toISOString() };
     }),
     async lookup(tokenHash) {
       const output = await connection.begin("isolation level read committed read only", async (sql) => {
         await sql`set local statement_timeout = '10s'`;
-        const rows = await sql`select principal_id, permission from auth.session
+        const rows = await sql`select principal_id, permission, role, display_name from auth.session
           where token_hash = ${tokenHash} and revoked_at is null and expires_at > clock_timestamp()`;
         const row = rows[0];
-        return { grant: row ? { principalId: row.principal_id as string, permission: row.permission as "read" | "write" } : null };
+        return {
+          grant: row
+            ? {
+                principalId: row.principal_id as string,
+                permission: row.permission as "read" | "write",
+                role: (row.role === "guest" ? "guest" : "owner") as "owner" | "guest",
+                displayName: (row.display_name as string | null) ?? null,
+              }
+            : null,
+        };
       });
       return output.grant;
     },

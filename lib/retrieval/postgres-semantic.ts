@@ -64,9 +64,11 @@ function writeCachedQueryVectors(
 export async function generateSemanticCandidates(
   sql: postgres.TransactionSql,
   queryText: string,
+  allowedPrincipals?: string[] | null,
 ): Promise<SemanticCandidate[]> {
   const normalizedQuery = queryText.trim().replace(/\s+/g, " ");
   if (!normalizedQuery) return [];
+  const principals = allowedPrincipals?.length ? allowedPrincipals : null;
   const cacheKey = normalizedQuery.toLowerCase();
 
   let queryVector: number[] | undefined;
@@ -110,6 +112,7 @@ export async function generateSemanticCandidates(
     from public.artifact a
     join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
     where a.item_embedding is not null
+      and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
       and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
     order by a.item_embedding <=> ${qLiteral} asc
     limit 50
@@ -125,6 +128,7 @@ export async function generateSemanticCandidates(
     from public.person p
     join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'stamped'
     where p.profile_embedding is not null
+      and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
       and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
     order by p.profile_embedding <=> ${qLiteral} asc
     limit 25
@@ -196,6 +200,7 @@ export async function generateSemanticCandidates(
       join public.artifact artifact on artifact.id=l.artifact_id
       join public.object_ref r on r.id = l.artifact_id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
       where l.concept_id = any(${conceptIds})
+        and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
         and (artifact.migration_key not like 'capture-source-v1:%' or artifact.migration_key is null or exists(
           select 1 from public.observation o join public.processing_head h
             on h.scope_key='enrich:object:'||artifact.id::text and h.input_fingerprint=o.structured_value->>'inputFingerprint'
@@ -242,6 +247,7 @@ export async function generateSemanticCandidates(
       join public.person person on person.id = r.from_object_id
       join public.object_ref p on p.id = r.from_object_id and p.kind = 'person' and p.archived_at is null and p.attention_tier = 'stamped'
       where r.predicate = 'associated_with_concept' and r.state = 'active'
+        and (${principals}::uuid[] is null or p.owner_principal_id = any(${principals}::uuid[]))
         and r.to_object_id = any(${conceptIds})
       limit 100
     `;
@@ -284,6 +290,7 @@ export interface DormantSearchOptions {
   kinds?: Array<"person" | "artifact">;
   minSemanticFloor?: number;
   embedQuery?: (text: string) => Promise<number[] | null>;
+  allowedPrincipals?: string[] | null;
 }
 
 function escapeIlike(value: string): string {
@@ -340,6 +347,7 @@ export async function searchDormantArchive(
   const minSemanticFloor = options.minSemanticFloor ?? SCORING_CONFIG.floors.minSemanticFloor;
   const includePeople = kinds.includes("person");
   const includeArtifacts = kinds.includes("artifact");
+  const principals = options.allowedPrincipals?.length ? options.allowedPrincipals : null;
 
   let queryVector: number[] | null = null;
   try {
@@ -375,6 +383,7 @@ export async function searchDormantArchive(
         from public.person p
         join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
         where p.profile_embedding is not null
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
           and (
             (p.headline is not null and length(trim(p.headline)) > 0)
             or (p.about is not null and length(trim(p.about)) > 0)
@@ -423,6 +432,7 @@ export async function searchDormantArchive(
         from public.artifact a
         join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
         where a.item_embedding is not null
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
           and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
         order by a.item_embedding <=> ${qLiteral} asc
         limit ${limit}
@@ -477,7 +487,7 @@ export async function searchDormantArchive(
                ) as "eduText"
         from public.person p
         join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
-        where (
+        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
             p.name ilike any(${patterns}) escape '\\'
             or coalesce(p.headline, '') ilike any(${patterns}) escape '\\'
             or coalesce(p.about, '') ilike any(${patterns}) escape '\\'
@@ -541,7 +551,7 @@ export async function searchDormantArchive(
                a.source_url as "sourceUrl"
         from public.artifact a
         join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
-        where (
+        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
             coalesce(a.body_text, '') ilike any(${patterns}) escape '\\'
             or coalesce(a.author_headline_snapshot, '') ilike any(${patterns}) escape '\\'
           )

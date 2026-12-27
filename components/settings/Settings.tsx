@@ -96,6 +96,8 @@ function SavedQuery({ query }: { query: SavedQueryRow }) {
  * and Archive & Import tabs (URL-synced via ?tab=archive so refreshes preserve live jobs).
  */
 export function Settings({
+  role = "owner",
+  displayName = null,
   saved,
   initialTab = "general",
   initialActiveJobs = [],
@@ -109,6 +111,8 @@ export function Settings({
   },
   initialHydrationQueue = [],
 }: {
+  role?: "owner" | "guest";
+  displayName?: string | null;
   saved: SavedQueryRow[];
   initialTab?: SettingsTabKey;
   initialActiveJobs?: ImportBatchSnapshot[];
@@ -116,6 +120,7 @@ export function Settings({
   initialArchiveCounts?: ArchiveCounts;
   initialHydrationQueue?: HydrationQueueItem[];
 }) {
+  const isOwner = role === "owner";
   const prefs = usePrefs();
   const reducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<SettingsTabKey>(initialTab);
@@ -214,23 +219,27 @@ export function Settings({
                 </button>
               );
             })}
-            <div className="settings-index__divider" aria-hidden="true" />
-            <button
-              type="button"
-              className={`settings-index__item${activeTab === "archive" ? " settings-index__item--active" : ""}`}
-              aria-current={activeTab === "archive" ? "page" : undefined}
-              onClick={() => switchTab("archive")}
-            >
-              <span>05</span>
-              <span className="settings-index__sep" aria-hidden="true">·</span>
-              <span>ARCHIVE &amp; IMPORT</span>
-              {(archiveSignal.running || archiveSignal.interrupted) && (
-                <span
-                  className={`settings-tab-dot${archiveSignal.interrupted ? " settings-tab-dot--warn" : ""}`}
-                  aria-label={archiveSignal.interrupted ? "Batch needs attention" : "Import running"}
-                />
-              )}
-            </button>
+            {isOwner && (
+              <>
+                <div className="settings-index__divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`settings-index__item${activeTab === "archive" ? " settings-index__item--active" : ""}`}
+                  aria-current={activeTab === "archive" ? "page" : undefined}
+                  onClick={() => switchTab("archive")}
+                >
+                  <span>05</span>
+                  <span className="settings-index__sep" aria-hidden="true">·</span>
+                  <span>ARCHIVE &amp; IMPORT</span>
+                  {(archiveSignal.running || archiveSignal.interrupted) && (
+                    <span
+                      className={`settings-tab-dot${archiveSignal.interrupted ? " settings-tab-dot--warn" : ""}`}
+                      aria-label={archiveSignal.interrupted ? "Batch needs attention" : "Import running"}
+                    />
+                  )}
+                </button>
+              </>
+            )}
           </nav>
         </div>
       </aside>
@@ -257,45 +266,67 @@ export function Settings({
           >
             GENERAL SETTINGS
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-archive"
-            aria-selected={activeTab === "archive"}
-            aria-controls="panel-archive"
-            className={`settings-view-tab${activeTab === "archive" ? " settings-view-tab--active" : ""}`}
-            onClick={() => switchTab("archive")}
-          >
-            <span>ARCHIVE &amp; IMPORT</span>
-            {(archiveSignal.running || archiveSignal.interrupted) && (
-              <span
-                className={`settings-tab-dot${archiveSignal.interrupted ? " settings-tab-dot--warn" : ""}`}
-                aria-hidden="true"
-              />
-            )}
-          </button>
+          {isOwner && (
+            <button
+              type="button"
+              role="tab"
+              id="tab-archive"
+              aria-selected={activeTab === "archive"}
+              aria-controls="panel-archive"
+              className={`settings-view-tab${activeTab === "archive" ? " settings-view-tab--active" : ""}`}
+              onClick={() => switchTab("archive")}
+            >
+              <span>ARCHIVE &amp; IMPORT</span>
+              {(archiveSignal.running || archiveSignal.interrupted) && (
+                <span
+                  className={`settings-tab-dot${archiveSignal.interrupted ? " settings-tab-dot--warn" : ""}`}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          )}
         </div>
 
-        {activeTab === "general" ? (
+        {activeTab === "general" || !isOwner ? (
           <div id="panel-general" role="tabpanel" aria-labelledby="tab-general" className="settings-stack">
-            {/* Calm Bridge Card to Archive & Import */}
-            <div className="settings-archive-callout">
-              <div>
-                <p className="settings-archive-callout__eyebrow">DORMANT SUBSTRATUM</p>
-                <p className="settings-archive-callout__copy">
-                  {initialArchiveCounts.stampedCount.toLocaleString("en-US")} stamped ·{" "}
-                  {initialArchiveCounts.dormantCount.toLocaleString("en-US")} dormant ·{" "}
-                  {initialArchiveCounts.indexedDormantCount.toLocaleString("en-US")} indexed for search
-                </p>
+            {isOwner ? (
+              <div className="settings-archive-callout">
+                <div>
+                  <p className="settings-archive-callout__eyebrow">DORMANT SUBSTRATUM</p>
+                  <p className="settings-archive-callout__copy">
+                    {initialArchiveCounts.stampedCount.toLocaleString("en-US")} stamped ·{" "}
+                    {initialArchiveCounts.dormantCount.toLocaleString("en-US")} dormant ·{" "}
+                    {initialArchiveCounts.indexedDormantCount.toLocaleString("en-US")} indexed for search
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="settings-action-link"
+                  onClick={() => switchTab("archive")}
+                >
+                  OPEN ARCHIVE &amp; IMPORT →
+                </button>
               </div>
-              <button
-                type="button"
-                className="settings-action-link"
-                onClick={() => switchTab("archive")}
-              >
-                OPEN ARCHIVE &amp; IMPORT →
-              </button>
-            </div>
+            ) : (
+              <div className="settings-archive-callout">
+                <div>
+                  <p className="settings-archive-callout__eyebrow">PUBLIC TESTER SANDBOX</p>
+                  <p className="settings-archive-callout__copy">
+                    Signed in as {displayName ?? "Guest"} · pre-seeded snapshot is read-only; your own captures stay isolated.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="settings-action-link"
+                  onClick={() => {
+                    playSlipLockClick();
+                    window.dispatchEvent(new CustomEvent("flaneur:start-walkthrough"));
+                  }}
+                >
+                  REPLAY TOUR →
+                </button>
+              </div>
+            )}
 
             {/* 01 · SENSORY & MOTION */}
             <section id="settings-sensory" className="settings-cell">
@@ -357,13 +388,29 @@ export function Settings({
                       Borderless pocket ticket for capturing LinkedIn posts and profiles mid-stride.
                     </p>
                   </div>
-                  <a href="/flaneur-extension.zip" download className="settings-action-link">
-                    DOWNLOAD ZIP ↓
-                  </a>
+                  <div className="settings-row__controls">
+                    {!isOwner && (
+                      <button
+                        type="button"
+                        className="settings-action-link"
+                        onClick={() => {
+                          playSlipLockClick();
+                          window.dispatchEvent(new CustomEvent("flaneur:open-extension-modal"));
+                        }}
+                      >
+                        PAIR EXTENSION →
+                      </button>
+                    )}
+                    <a href="/flaneur-extension.zip" download className="settings-action-link">
+                      DOWNLOAD ZIP ↓
+                    </a>
+                  </div>
                 </div>
-                <div className="settings-export-wrap">
-                  <NotebookExport />
-                </div>
+                {isOwner && (
+                  <div className="settings-export-wrap">
+                    <NotebookExport />
+                  </div>
+                )}
               </div>
             </section>
 
@@ -387,7 +434,35 @@ export function Settings({
             <section id="settings-session" className="settings-cell">
               <h2 className="settings-cell__head">04 · SESSION</h2>
               <div className="settings-cell__body">
-                <OwnerLogout />
+                {isOwner ? (
+                  <OwnerLogout />
+                ) : (
+                  <div className="settings-row">
+                    <div>
+                      <p className="settings-row__title">Sandbox Session ({displayName ?? "Guest"})</p>
+                      <p className="settings-row__desc">
+                        Exit your guest sandbox to switch names, or sign into the private owner archive.
+                      </p>
+                    </div>
+                    <div className="settings-row__controls">
+                      <button
+                        type="button"
+                        className="settings-action-link"
+                        onClick={() => {
+                          playSlipLockClick();
+                          void fetch("/api/guest/session", { method: "DELETE", credentials: "same-origin" }).finally(() =>
+                            window.location.assign("/"),
+                          );
+                        }}
+                      >
+                        EXIT SANDBOX →
+                      </button>
+                      <Link href="/login" className="settings-action-link">
+                        OWNER SIGN IN →
+                      </Link>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           </div>

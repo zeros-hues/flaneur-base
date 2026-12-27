@@ -28,7 +28,7 @@ function resolveActiveHref(path: string): NavHref {
   return "/";
 }
 
-export function Nav() {
+export function Nav({ isGuest = false }: { isGuest?: boolean } = {}) {
   const path = usePathname();
   const reducedMotion = useReducedMotion();
   const navRef = useRef<HTMLElement>(null);
@@ -164,7 +164,7 @@ export function Nav() {
         </nav>
 
         <div className="topbar__right">
-          <ExtensionButton />
+          <ExtensionButton isGuest={isGuest} />
         </div>
       </div>
     </header>

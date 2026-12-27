@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -42,9 +43,11 @@ export const person = pgTable(
     enrichmentPromptVersion: text("enrichment_prompt_version"),
     firstCapturedAt: timestamptz("first_captured_at").notNull().defaultNow(),
     lastProfileSyncAt: timestamptz("last_profile_sync_at"),
+    ownerPrincipalId: uuid("owner_principal_id").notNull().default("00000000-0000-4000-8000-000000000000"),
   },
   (t) => [
-    uniqueIndex("person_profile_url_idx").on(t.profileUrl),
+    uniqueIndex("person_owner_profile_url_idx").on(t.ownerPrincipalId, t.profileUrl).where(sql`${t.profileUrl} is not null`),
+    index("person_owner_principal_idx").on(t.ownerPrincipalId, t.firstCapturedAt),
     hnswCosine("person_about_embedding_idx", t.aboutEmbedding),
     hnswCosine("person_profile_embedding_idx", t.profileEmbedding),
   ],

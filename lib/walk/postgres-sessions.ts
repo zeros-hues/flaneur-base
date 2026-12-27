@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { databaseTimestamp } from "../database-timestamp";
+import { DEMO_SNAPSHOT_PRINCIPAL_ID } from "../session/tenancy";
 import { composeContextualWalk } from "./contextual";
 import { contextualCandidatesTransaction } from "./postgres-contextual";
 import type { WalkFeedback, ContextualCandidate } from "./contextual";
@@ -56,9 +57,13 @@ async function feedback(tx: Tx, ownerId: string): Promise<WalkFeedback[]> {
 
 /** Prepared supplied-connection stores only. No env, runtime pool, routes, or applied DDL. */
 export function postgresWalkSessionStore(connection: ReturnType<typeof postgres>,
-  candidatesReader: (tx: Tx) => Promise<ContextualCandidate[]> = contextualCandidatesTransaction): WalkSessionStore {
+  candidatesReader?: (tx: Tx, allowedPrincipals?: string[] | null) => Promise<ContextualCandidate[]>): WalkSessionStore {
+  const readCandidates = candidatesReader ?? contextualCandidatesTransaction;
   return {
     async open(input: OpenWalk) {
+      const principals = input.ownerId.toLowerCase() === DEMO_SNAPSHOT_PRINCIPAL_ID
+        ? [DEMO_SNAPSHOT_PRINCIPAL_ID]
+        : [DEMO_SNAPSHOT_PRINCIPAL_ID, input.ownerId.toLowerCase()];
       const result = await connection.begin("isolation level read committed", async tx => {
         await lock(tx, input.ownerId);
         const [anchor] = await tx`select timezone from public.walk_session where owner_id=${input.ownerId} order by created_at,id limit 1`;
@@ -68,11 +73,11 @@ export function postgresWalkSessionStore(connection: ReturnType<typeof postgres>
         const [day] = await tx`select (${instant}::timestamptz at time zone ${input.timezone})::date::text as day`;
         const [existing] = await tx`select id from public.walk_session where owner_id=${input.ownerId} and local_day=${day!.day}::date`;
         if (existing) {
-          await withdrawUnavailable(tx, existing.id,candidatesReader);
+          await withdrawUnavailable(tx, existing.id, (t) => readCandidates(t, principals));
           return { session: await load(tx, existing.id, input.ownerId) };
         }
         const id = randomUUID();
-        const candidates = await candidatesReader(tx);
+        const candidates = await readCandidates(tx, principals);
         const selected = composeContextualWalk(candidates, { referenceInstant: instant, context: input.context, feedback: await feedback(tx, input.ownerId) });
         await tx`insert into public.walk_session(id,owner_id,local_day,timezone,explicit_context,created_at,stop_count)
           values(${id},${input.ownerId},${day!.day}::date,${input.timezone},${input.context ?? null},${instant},0)`;

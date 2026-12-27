@@ -16,7 +16,8 @@ import {
  * Dormant bulk-imported records are never placed on the map; only their aggregate count is
  * returned for the quiet substratum footnote.
  */
-export async function loadAtlas(): Promise<AtlasModel> {
+export async function loadAtlas(allowedPrincipals?: string[] | null): Promise<AtlasModel> {
+  const principals = allowedPrincipals?.length ? allowedPrincipals : null;
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`set local statement_timeout = '10s'`;
 
@@ -87,7 +88,8 @@ export async function loadAtlas(): Promise<AtlasModel> {
           and r.kind = 'person'
           and r.archived_at is null
           and r.attention_tier = 'stamped'
-        where not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+          and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
         order by p.first_captured_at desc, p.id asc
         limit 500
       `,
@@ -145,7 +147,8 @@ export async function loadAtlas(): Promise<AtlasModel> {
           and r.archived_at is null
           and r.attention_tier = 'stamped'
         left join public.person p on p.id = a.person_id
-        where not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
+        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+          and not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
         order by a.captured_at desc, a.id asc
         limit 1000
       `,
@@ -155,6 +158,7 @@ export async function loadAtlas(): Promise<AtlasModel> {
         where r.archived_at is null
           and r.attention_tier = 'dormant'
           and r.kind in ('person', 'artifact')
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
           and not exists (select 1 from public.object_alias al where al.former_object_id = r.id)
         group by r.kind
       `,

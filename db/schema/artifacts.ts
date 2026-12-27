@@ -28,6 +28,7 @@ export const artifact = pgTable(
     commentCount: integer("comment_count"),
     status: artifactStatus("status"),
     capturedAt: timestamptz("captured_at").notNull().defaultNow(),
+    ownerPrincipalId: uuid("owner_principal_id").notNull().default("00000000-0000-4000-8000-000000000000"),
     itemEmbedding: embedding("item_embedding"),
     embeddingModel: text("embedding_model"),
     enrichmentPromptVersion: text("enrichment_prompt_version"),
@@ -35,7 +36,9 @@ export const artifact = pgTable(
   (t) => [
     index("artifact_person_id_idx").on(t.personId),
     index("artifact_organisation_id_idx").on(t.organisationId),
-    uniqueIndex("artifact_urn_idx").on(t.urn),
+    uniqueIndex("artifact_owner_urn_idx").on(t.ownerPrincipalId, t.urn).where(sql`${t.urn} is not null`),
+    uniqueIndex("artifact_owner_migration_key_idx").on(t.ownerPrincipalId, t.migrationKey).where(sql`${t.migrationKey} is not null`),
+    index("artifact_owner_principal_idx").on(t.ownerPrincipalId, t.capturedAt),
     check("artifact_one_author", sql`num_nonnulls(${t.personId}, ${t.organisationId}) <= 1`),
     check("artifact_publication_precision", sql`(${t.publishedAt} is null and ${t.publishedPrecision} = 'absent') or (${t.publishedAt} is not null and ${t.publishedPrecision} in ('day','month','year'))`),
     hnswCosine("artifact_item_embedding_idx", t.itemEmbedding),

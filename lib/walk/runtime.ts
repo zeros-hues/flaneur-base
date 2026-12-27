@@ -1,13 +1,25 @@
 import "server-only";
 import { sql } from "@/lib/db";
-import { unauthorisedResponse } from "@/lib/auth";
+import { authorizeApiSession } from "@/lib/auth";
 import { postgresWalkSessionStore } from "./postgres-sessions";
 import { postgresWalkView } from "./postgres-view";
 import { walkHandler } from "./handler";
-let handler:ReturnType<typeof walkHandler>|undefined;
-export async function handleWalk(request:Request){
- try{
-  handler??=walkHandler({ownerId:process.env.OWNER_PRINCIPAL_ID??"",store:postgresWalkSessionStore(sql),read:postgresWalkView(sql),authorize:unauthorisedResponse});
-  return await handler(request);
- }catch{return Response.json({error:"walk_unavailable"},{status:503,headers:{"cache-control":"no-store"}});}
+
+const store = postgresWalkSessionStore(sql);
+const read = postgresWalkView(sql);
+
+export async function handleWalk(request: Request) {
+  try {
+    const auth = await authorizeApiSession(request);
+    if (!auth.ok) return auth.response;
+    const handler = walkHandler({
+      ownerId: auth.session.principalId,
+      store,
+      read,
+      authorize: async () => null,
+    });
+    return await handler(request);
+  } catch {
+    return Response.json({ error: "walk_unavailable" }, { status: 503, headers: { "cache-control": "no-store" } });
+  }
 }

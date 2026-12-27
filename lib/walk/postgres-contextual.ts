@@ -3,13 +3,24 @@ import { readRetrievalTransaction } from "../retrieval/postgres-reader";
 import type { ContextualCandidate } from "./contextual";
 
 /** Actual query body exported for rollback-only validation. No inferred author joins. */
-export async function contextualCandidatesTransaction(tx: postgres.TransactionSql): Promise<ContextualCandidate[]> {
-  const { output } = await readRetrievalTransaction(tx, { mode: "resurface", objectKinds: ["person", "artifact"], terms: [], constraints: [] });
+export async function contextualCandidatesTransaction(
+  tx: postgres.TransactionSql,
+  allowedPrincipals?: string[] | null,
+): Promise<ContextualCandidate[]> {
+  const principals = allowedPrincipals?.length ? allowedPrincipals : null;
+  const { output } = await readRetrievalTransaction(tx, {
+    mode: "resurface",
+    objectKinds: ["person", "artifact"],
+    terms: [],
+    constraints: [],
+    ...(principals ? { allowedPrincipals: principals } : {}),
+  });
   const rows = await tx<{ id: string; kind: "person" | "artifact"; label: string; savedAt: string }[]>`
     select r.id,r.kind,case when r.kind='person' then p.name else coalesce(a.body_text,a.source_url) end as label,
       to_char(coalesce(p.first_captured_at,a.captured_at,r.created_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "savedAt"
     from public.object_ref r left join public.person p on p.id=r.id left join public.artifact a on a.id=r.id
     where r.kind in ('person','artifact') and r.archived_at is null and r.attention_tier='stamped'
+      and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
       and not exists(select 1 from public.object_alias x where x.former_object_id=r.id) order by r.id`;
   const byId = new Map(rows.map(row => [row.id, row]));
   return output.candidates.flatMap(candidate => {

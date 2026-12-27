@@ -1,5 +1,5 @@
 import { POST_MENU_ID,isAmbientMessage,isMediaMessage,type AmbientMessage,type CapturePayload,type PostMenuClicked,type ToolbarCaptureClicked } from "./lib/messages";
-import { readSecret } from "./lib/secret";
+import { readSecret, writeSecret } from "./lib/secret";
 import { chromeCaptureStorage } from "./lib/capture-storage";
 import { captureQueue } from "./lib/capture-queue";
 import { linkedinPage, webPage } from "./lib/capture-v2";
@@ -17,6 +17,8 @@ async function sendAmbient(message:AmbientMessage){
  if(ambientCheckEndpoint.protocol!=="https:")return {ok:false,error:"HTTPS_REQUIRED"};
  const secret=await readSecret();
  if(!secret)return {ok:false,error:"SECRET_MISSING"};
+ // Disable passive background profile enrichment for public guest sandbox tokens.
+ if(secret.startsWith("fln_guest_"))return {ok:false,error:"GUEST_AMBIENT_DISABLED"};
  const target=message.kind==="ambient-check"?ambientCheckEndpoint.href:ambientEnrichEndpoint.href;
  const body=message.kind==="ambient-check"
   ?{profileUrl:message.profileUrl,allowScrollFollowUp:message.allowScrollFollowUp}
@@ -56,11 +58,31 @@ if(chrome.action&&chrome.scripting)chrome.action.onClicked.addListener(tab=>{
  quietly(chrome.scripting.executeScript({target:{tabId:tab.id},files:['web.js']}));
 });
 function contentSender(sender:chrome.runtime.MessageSender){return sender.id===chrome.runtime.id&&sender.frameId===0&&sender.tab!==undefined&&(linkedinPage(sender.url)||(webCaptureTabs.get(sender.tab.id!)===sender.url&&webPage(sender.url)));}
+function appSender(sender:chrome.runtime.MessageSender){
+ try{return sender.id===chrome.runtime.id&&sender.frameId===0&&typeof sender.url==="string"&&new URL(sender.url).origin===endpoint.origin;}
+ catch{return false;}
+}
 function optionsSender(sender:chrome.runtime.MessageSender){return sender.id===chrome.runtime.id&&sender.url===chrome.runtime.getURL("options.html");}
 const id=(value:unknown)=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 chrome.runtime.onMessage.addListener((raw:unknown,sender,respond)=>{
  if(typeof raw!=="object"||raw===null||!("kind" in raw))return false;
- const message=raw as Record<string,unknown>,content=contentSender(sender),options=optionsSender(sender);
+ const message=raw as Record<string,unknown>,content=contentSender(sender),options=optionsSender(sender),fromApp=appSender(sender);
+ if(message.kind==="pair-status"&&fromApp){
+  void Promise.all([readSecret(),chrome.storage.local.get("flaneurPairedName")]).then(
+   ([secret,meta])=>respond({ok:true,paired:Boolean(secret),displayName:typeof meta?.flaneurPairedName==="string"?meta.flaneurPairedName:null}),
+   ()=>respond({ok:false}),
+  );
+  return true;
+ }
+ if(message.kind==="pair-token"&&fromApp&&typeof message.token==="string"&&message.token.trim().length>=16){
+  const token=message.token.trim();
+  const displayName=typeof message.displayName==="string"?message.displayName.trim().slice(0,40):"";
+  void writeSecret(token)
+   .then(()=>chrome.storage.local.set({flaneurPairedName:displayName}))
+   .then(()=>{quietly(pump());respond({ok:true,paired:true,displayName:displayName||null});})
+   .catch(()=>respond({ok:false,error:"PAIR_SAVE_FAILED"}));
+  return true;
+ }
  let work:Promise<unknown>;
  if(message.kind==="capture"&&content){
   const p=message.payload as CapturePayload|undefined;

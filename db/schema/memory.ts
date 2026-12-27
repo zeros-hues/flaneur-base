@@ -11,11 +11,13 @@ export const objectRef = pgTable("object_ref", {
   archivedAt: timestamptz("archived_at"),
   attentionTier: text("attention_tier").notNull().default("stamped"),
   promotedAt: timestamptz("promoted_at"),
+  ownerPrincipalId: uuid("owner_principal_id").notNull().default("00000000-0000-4000-8000-000000000000"),
 }, (t) => [
   check("object_ref_kind", sql`${t.kind} in ('person','artifact','concept','organisation','encounter','observation')`),
   check("object_ref_attention_tier", sql`${t.attentionTier} in ('stamped','dormant')`),
   index("object_ref_stamped_kind_idx").on(t.kind, t.id).where(sql`${t.archivedAt} is null and ${t.attentionTier} = 'stamped'`),
   index("object_ref_tier_kind_idx").on(t.attentionTier, t.kind, t.id).where(sql`${t.archivedAt} is null`),
+  index("object_ref_owner_tier_kind_idx").on(t.ownerPrincipalId, t.attentionTier, t.kind, t.id).where(sql`${t.archivedAt} is null`),
 ]);
 
 export const encounter = pgTable("encounter", {

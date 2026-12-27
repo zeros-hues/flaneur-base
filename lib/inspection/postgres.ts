@@ -5,9 +5,17 @@ import { capturedMarkup,inspectionOffset,safeSourceUrl,SOURCE_DOWNLOAD_MAX,TEXT_
 type Tx=postgres.TransactionSql;
 export interface DetailOptions {offset?:string;observations?:string;snapshots?:string;encounters?:string}
 const cursor=(value:string|undefined)=>value?z.uuid().parse(value).toLowerCase():null;
-export async function inspectMemoryTransaction(tx:Tx,kind:"artifact"|"encounter",rawId:string,options:DetailOptions={}){
+export async function inspectMemoryTransaction(
+  tx: Tx,
+  kind: "artifact" | "encounter",
+  rawId: string,
+  options: DetailOptions = {},
+  allowedPrincipals?: string[] | null,
+){
  const id=z.uuid().parse(rawId).toLowerCase(),offset=inspectionOffset(options.offset),afterSnapshot=cursor(options.snapshots),afterEncounter=cursor(options.encounters);
- const [registry]=await tx`select archived_at is not null as archived from public.object_ref r where id=${id} and kind=${kind}
+ const principals = allowedPrincipals?.length ? allowedPrincipals : null;
+ const [registry]=await tx`select archived_at is not null as archived, owner_principal_id as "ownerPrincipalId" from public.object_ref r where id=${id} and kind=${kind}
+   and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
    and not exists(select 1 from public.object_alias a where a.former_object_id=r.id)`;
  if(!registry)return {detail:null};
  const [object]=kind==="artifact"?await tx`select a.id,a.type,substring(a.body_text from ${offset+1}::integer for ${TEXT_CHUNK}::integer) as text,
@@ -106,7 +114,11 @@ export function memoryInspectionReader(connection:ReturnType<typeof postgres>){
    await tx`set local statement_timeout = '20s'`;const [guard]=await tx`select current_setting('transaction_read_only') as mode`;
    if(guard?.mode!=="on")throw new Error("INSPECTION_NOT_READ_ONLY");return {value:await work(tx)};
   });return result.value;}
- return {detail:(kind:"artifact"|"encounter",id:string,options?:DetailOptions)=>read(async tx=>(await inspectMemoryTransaction(tx,kind,id,options)).detail),
-  snapshot:(id:string,offset?:string,representation?:string)=>read(async tx=>(await inspectSnapshotTransaction(tx,id,offset,representation)).snapshot),
-  bytes:(id:string)=>read(tx=>snapshotBytesTransaction(tx,id))};
+  return {
+    detail: (kind: "artifact" | "encounter", id: string, options?: DetailOptions, allowedPrincipals?: string[] | null) =>
+      read(async tx => (await inspectMemoryTransaction(tx, kind, id, options, allowedPrincipals)).detail),
+    snapshot: (id: string, offset?: string, representation?: string) =>
+      read(async tx => (await inspectSnapshotTransaction(tx, id, offset, representation)).snapshot),
+    bytes: (id: string) => read(tx => snapshotBytesTransaction(tx, id)),
+  };
 }

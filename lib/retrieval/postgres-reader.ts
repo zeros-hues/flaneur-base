@@ -17,9 +17,11 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
     const kinds = relationshipKinds(request) ?? ["person", "artifact", "encounter"];
     if (!kinds.length || kinds.some((kind) => !["person", "artifact", "encounter"].includes(kind)))
       throw new Error("INVALID_READER_SCOPE");
-      // Defined type population: active canonical stamped objects. Dormant bulk imports stay isolated in secondary recall.
+      const principals = request.allowedPrincipals?.length ? request.allowedPrincipals : null;
+      // Defined type population: active canonical stamped objects scoped to visible principals.
       const objects = await sql<ReaderData["objects"]>`select id, kind from public.object_ref r
         where kind = any(${kinds}) and archived_at is null and r.attention_tier = 'stamped'
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
           and not exists (select 1 from public.object_alias a where a.former_object_id = r.id) order by id`;
       if (objects.length > 5000) throw new Error("READER_POPULATION_LIMIT");
       const observations = await sql<ObservationRow[]>`select o.id, o.subject_id as "subjectId", o.truth_layer as layer,
@@ -61,6 +63,7 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
         left join public.observation_derivation d on d.observation_id = o.id
         join public.object_ref r on r.id = o.id join public.object_ref s on s.id = o.subject_id
         where s.attention_tier = 'stamped'
+          and (${principals}::uuid[] is null or (r.owner_principal_id = any(${principals}::uuid[]) and s.owner_principal_id = any(${principals}::uuid[])))
         order by o.id`;
       if (observations.length > 50000) throw new Error("READER_EVIDENCE_LIMIT");
       const dependencies = await sql<NonNullable<ReaderData["dependencies"]>>`select observation_id as "observationId",
@@ -106,7 +109,9 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
       const encounters = await sql<ReaderData["encounters"]>`select e.id, e.snapshot_id as "snapshotId",
         to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "occurredAt",
         false as "clockVerified" from public.encounter e join public.object_ref r on r.id = e.id
-        where r.archived_at is null and not exists (select 1 from public.object_alias a where a.former_object_id = e.id)`;
+        where r.archived_at is null
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+          and not exists (select 1 from public.object_alias a where a.former_object_id = e.id)`;
       const links = await sql<ReaderData["links"]>`select encounter_id as "encounterId", object_id as "objectId", relation
         from public.encounter_object order by encounter_id, object_id, relation`;
       const legacyNotes=await sql<NonNullable<ReaderData["legacyNotes"]>>`select n.id,n.person_id as "personId",
@@ -129,7 +134,9 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
         join public.encounter e on e.id=request.encounter_id and e.snapshot_id=s.id
         join public.artifact a on a.id=s.artifact_id and a.migration_key like 'capture-source-v1:%'
         join public.object_ref ar on ar.id=a.id and ar.kind='artifact' and ar.archived_at is null and ar.attention_tier='stamped'
+          and (${principals}::uuid[] is null or ar.owner_principal_id = any(${principals}::uuid[]))
         join public.object_ref er on er.id=e.id and er.archived_at is null
+          and (${principals}::uuid[] is null or er.owner_principal_id = any(${principals}::uuid[]))
         join public.processing_head h on h.scope_key='parse:snapshot:' || s.id::text
         join public.processing_job j on j.scope_key=h.scope_key and j.input_fingerprint=h.input_fingerprint
           and j.snapshot_id=s.id and j.kind='parse' and j.state='succeeded'
@@ -263,7 +270,7 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
           }
         } else {
           try {
-            semanticCandidates = await generateSemanticCandidates(sql, queryText);
+            semanticCandidates = await generateSemanticCandidates(sql, queryText, principals);
           } catch {
             semanticCandidates = [];
           }
@@ -293,6 +300,7 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
           from public.person p
           join public.object_ref r on r.id = p.id
           where r.archived_at is null and r.attention_tier = 'stamped'
+            and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
             and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
           order by p.id
         `;
@@ -440,13 +448,17 @@ export async function readRetrievalTransaction(sql:postgres.TransactionSql,reque
       }
       return {output};
 }
-export function postgresRetrievalReader(connection:ReturnType<typeof postgres>):RetrievalReader{
+export function postgresRetrievalReader(
+  connection: ReturnType<typeof postgres>,
+  allowedPrincipals?: string[],
+): RetrievalReader {
   return {async read(request){
+    const scopedRequest = allowedPrincipals?.length ? { ...request, allowedPrincipals } : request;
     const result=await connection.begin("isolation level repeatable read read only",async sql=>{
       await sql`set local statement_timeout = '15s'`;
       const [guard]=await sql`select current_setting('transaction_read_only') as read_only`;
       if(guard?.read_only!=="on")throw new Error("READER_NOT_READ_ONLY");
-      return readRetrievalTransaction(sql,request);
+      return readRetrievalTransaction(sql,scopedRequest);
     });return result.output;
   } };
 }

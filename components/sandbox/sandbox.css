@@ -1,0 +1,620 @@
+/* Public Tester Sandbox — Luminous Edition (Direction A)
+ * Matte cotton paper (#FCFBF8–#F8F6F0), Deep Charcoal (#1A1A1A), Archival Cobalt (#1B4F9C),
+ * Sunlit Yellow (#FFD43B), Vermilion (#D9381E). ZERO drop shadows, ZERO SaaS pills/tooltips.
+ */
+
+/* ---- Persistent Guest Sandbox Strip (30px hairline ledger beneath topbar) - */
+
+.guest-bar {
+  position: relative;
+  z-index: 19;
+  width: 100%;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  background: #f8f6f0;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-quiet);
+}
+
+.guest-bar__inner {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.guest-bar__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.guest-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--highlight);
+  border: 1px solid rgba(26, 26, 26, 0.32);
+  flex-shrink: 0;
+}
+
+.guest-bar__name {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.guest-bar__sep {
+  opacity: 0.45;
+}
+
+.guest-bar__sub {
+  color: var(--margin-text);
+}
+
+.guest-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.guest-bar__btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 160ms var(--ease-paper);
+}
+
+.guest-bar__btn:hover,
+.guest-bar__btn:focus-visible {
+  color: var(--ink-blue);
+  outline: none;
+}
+
+.guest-bar__btn--paired {
+  color: var(--ink-blue);
+}
+
+.guest-bar__btn--danger:hover,
+.guest-bar__btn--danger:focus-visible {
+  color: var(--signal-red);
+}
+
+.guest-bar__confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.guest-bar__confirm-yes {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--signal-red);
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--signal-red);
+  cursor: pointer;
+}
+
+.guest-bar__confirm-no {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--margin-text);
+  cursor: pointer;
+}
+
+/* Adjust full-viewport Street map & canvas height cleanly when Guest Bar is mounted */
+html[data-guest-bar="true"] .street {
+  min-height: calc(100vh - 94px);
+}
+
+html[data-guest-bar="true"] .street-map,
+html[data-guest-bar="true"] .street-peri-stamps {
+  top: 94px;
+}
+
+/* ---- First-Visit Name Entry Welcome Card (centered over live Paris map) -- */
+
+.welcome-stage {
+  position: relative;
+  min-height: calc(100vh - 64px);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px 48px;
+  overflow: hidden;
+}
+
+.welcome-card {
+  position: relative;
+  z-index: 4;
+  width: min(100%, 468px);
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 28px 30px 26px;
+  color: var(--ink);
+  animation: welcome-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes welcome-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.welcome-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.welcome-card__eyebrow {
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.13em;
+  color: var(--ink-blue);
+}
+
+.welcome-card__title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 32px;
+  font-weight: 400;
+  letter-spacing: -0.022em;
+  line-height: 1.12;
+  color: var(--ink);
+}
+
+.welcome-card__stamp {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border: 1px solid var(--signal-red);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--signal-red);
+}
+
+.welcome-card__copy {
+  margin: 0 0 20px;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-quiet);
+}
+
+.welcome-card__stats {
+  margin: 0 0 20px;
+  padding: 9px 12px;
+  background: #f8f6f0;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
+  color: var(--ink-quiet);
+}
+
+.welcome-card__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.welcome-card__label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--margin-text);
+}
+
+.welcome-card__input-wrap {
+  position: relative;
+  border: 1px solid #d8d3c8;
+  border-radius: 2px;
+  background: var(--paper);
+  transition: border-color 180ms var(--ease-paper);
+}
+
+.welcome-card__input-wrap:focus-within {
+  border-color: var(--ink);
+}
+
+.welcome-card__input {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 11px 13px;
+  font-family: var(--sans);
+  font-size: 14px;
+  color: var(--ink);
+  caret-color: var(--ink-blue);
+}
+
+.welcome-card__input::placeholder {
+  color: var(--margin-text);
+}
+
+.welcome-card__rule {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 28%;
+  background: var(--highlight);
+  transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.welcome-card__input-wrap:focus-within .welcome-card__rule {
+  width: 100%;
+}
+
+.welcome-card__error {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--signal-red);
+}
+
+.welcome-card__submit {
+  appearance: none;
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 40px;
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--paper);
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-paper), border-color 180ms var(--ease-paper), transform 90ms var(--ease-paper);
+}
+
+.welcome-card__submit:hover:not(:disabled) {
+  background: var(--ink-blue);
+  border-color: var(--ink-blue);
+}
+
+.welcome-card__submit:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.welcome-card__submit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.welcome-card__footer {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--margin-text);
+}
+
+.welcome-card__owner-link {
+  color: var(--ink-quiet);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 160ms var(--ease-paper), border-color 160ms var(--ease-paper);
+}
+
+.welcome-card__owner-link:hover {
+  color: var(--ink-blue);
+  border-bottom-color: var(--ink-blue);
+}
+
+/* ---- Quiet 4-Stop Editorial Walkthrough Slip (Bottom-Right Field Guide) -- */
+
+.tour-slip {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 45;
+  width: min(calc(100vw - 32px), 344px);
+  background: #f8f6f0;
+  border: 1px solid var(--ink);
+  border-top: 2.5px solid var(--highlight);
+  border-radius: 2px;
+  padding: 16px 18px 16px;
+  color: var(--ink);
+  animation: welcome-arrive 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tour-slip__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.tour-slip__counter {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--ink-blue);
+}
+
+.tour-slip__skip {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--margin-text);
+  cursor: pointer;
+}
+
+.tour-slip__skip:hover {
+  color: var(--ink);
+}
+
+.tour-slip__title {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-size: 19px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.tour-slip__body {
+  margin: 0 0 14px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-quiet);
+}
+
+.tour-slip__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tour-slip__secondary {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-blue);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.tour-slip__secondary:hover {
+  color: var(--ink);
+}
+
+.tour-slip__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tour-slip__prev {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--margin-text);
+  cursor: pointer;
+}
+
+.tour-slip__next {
+  appearance: none;
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  padding: 5px 11px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--paper);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-paper), border-color 160ms var(--ease-paper);
+}
+
+.tour-slip__next:hover {
+  background: var(--ink-blue);
+  border-color: var(--ink-blue);
+}
+
+/* Crisp 1.5px Sunlit Yellow hairline frame on highlighted target (zero shadow/glow) */
+[data-tour-active="true"] {
+  outline: 1.5px solid var(--highlight) !important;
+  outline-offset: 4px;
+}
+
+/* Extension modal pairing ledger box */
+.ext-modal__pair-box {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  background: #f8f6f0;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ext-modal__pair-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-quiet);
+}
+
+.ext-modal__pair-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ext-modal__pair-btn {
+  appearance: none;
+  background: var(--ink-blue);
+  border: 1px solid var(--ink-blue);
+  border-radius: 2px;
+  padding: 6px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--paper);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-paper);
+}
+
+.ext-modal__pair-btn:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.ext-modal__pair-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ext-modal__copy-btn {
+  appearance: none;
+  background: var(--paper);
+  border: 1px solid #d8d3c8;
+  border-radius: 2px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  transition: color 160ms var(--ease-paper), border-color 160ms var(--ease-paper);
+}
+
+.ext-modal__copy-btn:hover {
+  color: var(--ink-blue);
+  border-color: var(--ink-blue);
+}
+
+@media (max-width: 760px) {
+  .guest-bar {
+    height: 30px;
+  }
+  .guest-bar__inner {
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .guest-bar__prefix,
+  .guest-bar__unit,
+  .guest-bar__sub,
+  .guest-bar__btn--ext,
+  .guest-bar__clear-rest {
+    display: none;
+  }
+  .guest-bar__actions {
+    gap: 12px;
+    font-size: 10px;
+  }
+  html[data-guest-bar="true"] .street {
+    min-height: calc(100vh - 112px);
+  }
+  html[data-guest-bar="true"] .street-map,
+  html[data-guest-bar="true"] .street-peri-stamps {
+    top: 112px;
+  }
+  .welcome-stage {
+    min-height: calc(100vh - 82px);
+  }
+  .welcome-card {
+    padding: 22px 20px 20px;
+  }
+  .welcome-card__title {
+    font-size: 27px;
+  }
+  .tour-slip {
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-card,
+  .tour-slip {
+    animation: none !important;
+  }
+}

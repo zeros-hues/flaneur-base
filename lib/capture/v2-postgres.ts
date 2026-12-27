@@ -8,10 +8,16 @@ import { receiptCaptureMatches,type ReceiptCaptureWindow } from './index-receipt
 import { INDEX_RECEIPT_CONTRACT } from '../processing/index-receipt';
 import { mediaCaptureMatches,mediaWindowActive,normalizeMediaCaptureWindow,type MediaCaptureWindow } from '../media/capture-enrollment';
 import { MEDIA_CONTRACT } from '../media/contracts';
+import { DEMO_SNAPSHOT_PRINCIPAL_ID } from "../session/tenancy";
 
 // Injectable store for the explicitly gated v2 endpoint. Never creates a pool.
-export function postgresCaptureStore(connection: ReturnType<typeof postgres>,receiptWindow:()=>ReceiptCaptureWindow|null=()=>null,
-  mediaWindow:()=>MediaCaptureWindow|null=()=>null): CaptureStore {
+export function postgresCaptureStore(
+  connection: ReturnType<typeof postgres>,
+  receiptWindow: () => ReceiptCaptureWindow | null = () => null,
+  mediaWindow: () => MediaCaptureWindow | null = () => null,
+  ownerPrincipalId: string = DEMO_SNAPSHOT_PRINCIPAL_ID,
+): CaptureStore {
+  const owner = ownerPrincipalId.toLowerCase();
   return { async transaction(requestId, work) {
     const result = await connection.begin("isolation level read committed", async (sql) => {
       await sql`set local statement_timeout = '20s'`;
@@ -28,7 +34,7 @@ export function postgresCaptureStore(connection: ReturnType<typeof postgres>,rec
         async storeCapture(c) {
           const type = c.body.kind === "profile_page" ? "profile" : "post";
           const plan=captureSourcePlan(c.body,c.snapshotId),sourceUrl=plan.sourceUrl;
-          const resolved=await resolveCaptureSource(sql,plan,c.receivedAt);
+          const resolved=await resolveCaptureSource(sql,plan,c.receivedAt,owner);
           let receiptContext:Record<string,string>={};
           const window=receiptWindow();
           if(resolved.artifactId&&receiptCaptureMatches(window,sourceUrl,c.receivedAt,c.body.clientCapturedAt)){
@@ -55,9 +61,10 @@ export function postgresCaptureStore(connection: ReturnType<typeof postgres>,rec
           const fingerprint = parseFingerprint({ contentHash: c.contentHash, sourceUrl,
             kind: c.body.kind, adapterId: c.body.adapterId, textNormalizerVersion:textVersion });
           await sql`insert into public.snapshot (id, artifact_id, capture_type, source_url, content_gzip, content_hash,
-            adapter_id, extension_version, parser_version, captured_at)
+            adapter_id, extension_version, parser_version, captured_at, owner_principal_id)
             values (${c.snapshotId}, ${resolved.artifactId}, ${type}, ${sourceUrl}, ${c.contentGzip}, ${c.contentHash},
-              ${c.body.adapterId}, ${c.body.extensionVersion}, ${c.body.kind==='social_post'?POST_NORMALIZER_VERSION:c.body.kind==='profile_page'?GROUPED_PROFILE_NORMALIZER_VERSION:'pending-v2'}, ${c.body.clientCapturedAt}::text::timestamptz)`;
+              ${c.body.adapterId}, ${c.body.extensionVersion}, ${c.body.kind==='social_post'?POST_NORMALIZER_VERSION:c.body.kind==='profile_page'?GROUPED_PROFILE_NORMALIZER_VERSION:'pending-v2'}, ${c.body.clientCapturedAt}::text::timestamptz, ${owner}::uuid)`;
+          await sql`insert into public.object_ref (id, kind, owner_principal_id) values (${c.encounterId}, 'encounter', ${owner}::uuid)`;
           await sql`insert into public.encounter (id, kind, occurred_at, recorded_at, snapshot_id, source_context)
             values (${c.encounterId}, 'captured', ${c.body.clientCapturedAt}::text::timestamptz, ${c.receivedAt}, ${c.snapshotId},
               ${sql.json({ ...receiptContext,...mediaContext,source_url: c.body.sourceUrl, adapter_id: c.body.adapterId,
@@ -68,6 +75,7 @@ export function postgresCaptureStore(connection: ReturnType<typeof postgres>,rec
           if(resolved.artifactId)await sql`insert into public.encounter_object(encounter_id,object_id,relation)
             values(${c.encounterId},${resolved.artifactId},'source')`;
           if (c.reasonId && c.body.reasonForNoticing !== null) {
+            await sql`insert into public.object_ref (id, kind, owner_principal_id) values (${c.reasonId}, 'observation', ${owner}::uuid)`;
             await sql`insert into public.observation (id, subject_id, truth_layer, semantic_role, body_text,
               recorded_at, support_status, origin_key) values (${c.reasonId}, ${c.encounterId},
               'user', 'reason_for_noticing', ${c.body.reasonForNoticing}, ${c.receivedAt},
@@ -78,8 +86,8 @@ export function postgresCaptureStore(connection: ReturnType<typeof postgres>,rec
           await sql`insert into public.processing_job (id, snapshot_id, kind, scope_key, input_fingerprint)
             values (${c.jobId}, ${c.snapshotId}, 'parse', ${scope}, ${fingerprint})`;
           await sql`insert into public.capture_request (id, adapter_id, source_url, payload_hash, snapshot_id,
-            encounter_id, job_id, received_at) values (${c.body.requestId}, ${c.body.adapterId},
-              ${c.body.sourceUrl}, ${c.payloadHash}, ${c.snapshotId}, ${c.encounterId}, ${c.jobId}, ${c.receivedAt})`;
+            encounter_id, job_id, received_at, owner_principal_id) values (${c.body.requestId}, ${c.body.adapterId},
+              ${c.body.sourceUrl}, ${c.payloadHash}, ${c.snapshotId}, ${c.encounterId}, ${c.jobId}, ${c.receivedAt}, ${owner}::uuid)`;
         },
       });
       return { output };
