@@ -10,9 +10,12 @@ export async function inspectMemoryTransaction(tx:Tx,kind:"artifact"|"encounter"
  const [registry]=await tx`select archived_at is not null as archived from public.object_ref r where id=${id} and kind=${kind}
    and not exists(select 1 from public.object_alias a where a.former_object_id=r.id)`;
  if(!registry)return {detail:null};
- const [object]=kind==="artifact"?await tx`select id,type,substring(body_text from ${offset+1}::integer for ${TEXT_CHUNK}::integer) as text,
-   char_length(body_text) as length,source_url,person_id,to_char(captured_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as captured_at
-   from public.artifact where id=${id}`:await tx`select id,kind,explicit_context_text,source_context::text,
+ const [object]=kind==="artifact"?await tx`select a.id,a.type,substring(a.body_text from ${offset+1}::integer for ${TEXT_CHUNK}::integer) as text,
+   char_length(a.body_text) as length,a.source_url,a.person_id,
+   coalesce(p.name,a.author_headline_snapshot) as author_snapshot,
+   to_char(a.published_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as published_at,
+   to_char(a.captured_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as captured_at
+   from public.artifact a left join public.person p on p.id=a.person_id where a.id=${id}`:await tx`select id,kind,explicit_context_text,source_context::text,
    snapshot_id,to_char(occurred_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as occurred_at,
    to_char(recorded_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as recorded_at from public.encounter where id=${id}`;
  if(!object)return {detail:null};
@@ -58,6 +61,8 @@ export async function inspectMemoryTransaction(tx:Tx,kind:"artifact"|"encounter"
    limit 1`:[null];
  return {detail:{id,kind,archived:registry.archived,
   artifact:kind==="artifact"?{type:object.type,text:object.text??null,sourceUrl:safeSourceUrl(object.source_url),capturedAt:object.captured_at,
+    publishedAt:(object.published_at as string|null)??null,
+    authorSnapshot:(object.author_snapshot as string|null)??null,
     nextOffset:offset+TEXT_CHUNK<(object.length??0)?offset+TEXT_CHUNK:null,legacyPersonId:object.person_id??null,
     captureNote:(captureNoteRow?.body as string|null)??null}:null,
   encounter:kind==="encounter"?{type:object.kind,contextText:object.explicit_context_text??null,sourceContext:object.source_context??null,

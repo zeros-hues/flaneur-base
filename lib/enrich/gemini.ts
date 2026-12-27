@@ -104,5 +104,43 @@ export async function embed(texts: string[], task: EmbedTask): Promise<number[][
   return out;
 }
 
+export const GEMINI_PLANNER_MODEL = "gemini-3.5-flash-lite";
+
+/**
+ * Lightweight Gemini JSON-object generator used as an automatic fallback when Groq hits
+ * rate or daily token limits during interactive Street query planning.
+ * Fails fast (no long retries) so interactive queries stay snappy.
+ */
+export async function generateJsonObjectWithGemini(
+  system: string,
+  user: string,
+  model = GEMINI_PLANNER_MODEL,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const response = await fetchImpl(`${BASE}/${model}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey() },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: "application/json",
+      },
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Gemini planner failed: HTTP ${response.status} ${detail.slice(0, 200)}`);
+  }
+  const json = (await response.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("\n").trim() ?? "";
+  if (!text) throw new Error("Gemini planner returned empty response");
+  return text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+}
+
 /** pgvector literal for a query parameter. */
 export const toVectorLiteral = (v: number[]) => `[${v.join(",")}]`;

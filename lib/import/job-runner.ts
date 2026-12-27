@@ -19,9 +19,15 @@ import {
 import { runDormantBatchEmbed } from "../processing/batch-embed";
 import {
   CONNECTIONS_CSV_ADAPTER_ID,
+  CONNECTIONS_CSV_URL_IDENTITY_KIND,
+  normalizeLinkedinProfileUrl,
   parseConnectionsCsv,
   type ParsedConnectionRow,
 } from "./connections-csv";
+import {
+  derivePersonCompleteness,
+  type PersonCompletenessState,
+} from "../memory/completeness";
 import {
   buildImportBatchSnapshot,
   humanizeImportErrorReason,
@@ -511,6 +517,45 @@ async function writeConnectionsChunk(
         }
 
         if (existingPersonId) {
+          if (row.headline) {
+            const updatedRows = await tx<{ id: string }[]>`
+              update public.person
+              set headline = coalesce(headline, ${row.headline})
+              where id = ${existingPersonId} and headline is null
+              returning id
+            `;
+            if (updatedRows.length > 0 && (row.company || row.position)) {
+              const existingRoles = await tx<{ id: string }[]>`
+                select id from public.role where person_id = ${existingPersonId} limit 1
+              `;
+              if (existingRoles.length === 0) {
+                let orgId: string | null = null;
+                if (row.company) {
+                  const slug = normalizeSlug(row.company);
+                  const [existingOrg] = await tx<{ id: string }[]>`
+                    select id from public.organisation where slug = ${slug} limit 1
+                  `;
+                  if (existingOrg) {
+                    orgId = existingOrg.id;
+                  } else {
+                    orgId = randomUUID();
+                    await tx`
+                      insert into public.object_ref (id, kind, attention_tier)
+                      values (${orgId}, 'organisation', 'dormant')
+                    `;
+                    await tx`
+                      insert into public.organisation (id, slug, display_name)
+                      values (${orgId}, ${slug}, ${row.company})
+                    `;
+                  }
+                }
+                await tx`
+                  insert into public.role (id, person_id, organisation_id, title, is_current, is_primary, sort_index)
+                  values (${randomUUID()}, ${existingPersonId}, ${orgId}, ${row.position ?? "Member"}, true, true, 0)
+                `;
+              }
+            }
+          }
           skipped++;
           continue;
         }
@@ -522,7 +567,7 @@ async function writeConnectionsChunk(
           values (${personId}, 'person', 'dormant')
         `;
         await tx`
-          insert into public.person (id, profile_url, name, headline, captured_at)
+          insert into public.person (id, profile_url, name, headline, first_captured_at)
           values (${personId}, ${row.profileUrl}, ${row.fullName}, ${row.headline}, ${connectedAt})
         `;
         await tx`
@@ -623,17 +668,43 @@ async function writeSavedPostsChunk(
           ? [...new Set(item.hashtags.map((t) => t.replace(/^#/, "").trim().toLowerCase()).filter(Boolean))]
           : [];
 
+        let matchedPersonId: string | null = null;
+        const normalizedAuthorUrl = normalizeLinkedinProfileUrl(item.authorProfileUrl);
+        if (normalizedAuthorUrl) {
+          const withoutSlash = normalizedAuthorUrl.replace(/\/+$/, "");
+          const authorKey = sha256(normalizedAuthorUrl);
+          const [matchedPerson] = await tx<{ id: string }[]>`
+            select p.id
+            from public.person p
+            join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null
+            where not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+              and (
+                lower(p.profile_url) = ${normalizedAuthorUrl}
+                or lower(p.profile_url) = ${withoutSlash}
+                or exists (
+                  select 1 from public.source_identity si
+                  where si.object_id = p.id
+                    and si.adapter_id = ${CONNECTIONS_CSV_ADAPTER_ID}
+                    and si.identity_kind = ${CONNECTIONS_CSV_URL_IDENTITY_KIND}
+                    and si.external_key = ${authorKey}
+                )
+              )
+            limit 1
+          `;
+          matchedPersonId = matchedPerson?.id ?? null;
+        }
+
         await tx`
-          insert into public.object_ref (id, kind, attention_tier)
-          values (${artifactId}, 'artifact', 'dormant')
+          insert into public.object_ref (id, kind, attention_tier, promoted_at)
+          values (${artifactId}, 'artifact', 'stamped', ${now})
         `;
         await tx`
           insert into public.artifact (
-            id, type, source_url, urn, migration_key,
+            id, person_id, type, source_url, urn, migration_key,
             published_at, published_precision, post_type, body_text,
             hashtags, author_headline_snapshot, captured_at, last_captured_at
           ) values (
-            ${artifactId}, ${identity.type}, ${identity.sourceUrl}, ${identity.urn},
+            ${artifactId}, ${matchedPersonId}, ${identity.type}, ${identity.sourceUrl}, ${identity.urn},
             ${identity.migrationKey}, ${publishedAt}, ${precision}, ${item.postType ?? null},
             ${item.bodyText}, ${hashtags}, ${authorSnapshot}, ${capturedAt}, ${now}
           )
@@ -1474,16 +1545,137 @@ export async function runImportJob(
 
 // ---- Dashboard State & Recovery Actions ------------------------------------
 
+export interface CompletenessCounts {
+  stubIdentityOnly: number;
+  stubOneliner: number;
+  partialPostsOnly: number;
+  fullProfile: number;
+}
+
+export interface HydrationQueueItem {
+  id: string;
+  name: string;
+  headline: string | null;
+  profileUrl: string | null;
+  attentionTier: "stamped" | "dormant";
+  completenessState: PersonCompletenessState;
+  linkedArtifactCount: number;
+  href: string;
+}
+
 export interface ArchiveCounts {
   stampedCount: number;
   dormantCount: number;
   indexedDormantCount: number;
   unembeddedPeople: number;
   unembeddedArtifacts: number;
+  completeness?: CompletenessCounts;
+}
+
+export async function readHydrationQueue(
+  sql: ReturnType<typeof postgres>,
+  options: { state?: PersonCompletenessState | "all"; limit?: number } = {},
+): Promise<HydrationQueueItem[]> {
+  const limit = Math.max(1, Math.min(options.limit ?? 24, 60));
+  const stateFilter = options.state ?? "all";
+
+  const rows = await sql<{
+    id: string;
+    name: string;
+    headline: string | null;
+    about: string | null;
+    profileUrl: string | null;
+    lastProfileSyncAt: Date | string | null;
+    attentionTier: string;
+    roleCount: number;
+    hasProfileSnapshot: boolean;
+    linkedArtifactCount: number;
+  }[]>`
+    with person_signals as (
+      select
+        p.id,
+        p.name,
+        p.headline,
+        p.about,
+        p.profile_url as "profileUrl",
+        p.last_profile_sync_at as "lastProfileSyncAt",
+        r.attention_tier as "attentionTier",
+        p.first_captured_at as "firstCapturedAt",
+        (select count(*)::int from public.role ro where ro.person_id = p.id) as "roleCount",
+        exists(select 1 from public.snapshot sn where sn.person_id = p.id) as "hasProfileSnapshot",
+        (
+          select count(*)::int from public.artifact a
+          join public.object_ref ar on ar.id = a.id and ar.archived_at is null
+          where a.person_id = p.id
+             or exists(
+               select 1 from public.relationship rel
+               where rel.from_object_id = a.id and rel.to_object_id = p.id
+                 and rel.predicate = 'authored_by' and rel.state = 'active'
+             )
+        ) as "linkedArtifactCount"
+      from public.person p
+      join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null
+      where not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+    ),
+    classified as (
+      select
+        ps.*,
+        case
+          when ps."lastProfileSyncAt" is not null
+            or (ps."about" is not null and ps."roleCount" > 0)
+            then 'full_profile'
+          when ps."linkedArtifactCount" > 0 then 'partial_posts_only'
+          when (ps."headline" is not null and length(trim(ps."headline")) > 0)
+            or ps."roleCount" > 0
+            or (ps."about" is not null and length(trim(ps."about")) > 0)
+            then 'stub_oneliner'
+          else 'stub_identity_only'
+        end as state_key
+      from person_signals ps
+    )
+    select
+      id, name, headline, about, "profileUrl", "lastProfileSyncAt",
+      "attentionTier", "roleCount", "hasProfileSnapshot", "linkedArtifactCount"
+    from classified
+    where (
+      (${stateFilter} = 'all' and state_key <> 'full_profile')
+      or state_key = ${stateFilter}
+    )
+    order by
+      case when "attentionTier" = 'stamped' then 0 else 1 end asc,
+      case state_key
+        when 'partial_posts_only' then 0
+        when 'stub_oneliner' then 1
+        when 'stub_identity_only' then 2
+        else 3
+      end asc,
+      "linkedArtifactCount" desc,
+      "firstCapturedAt" desc,
+      id asc
+    limit ${limit}
+  `.catch(() => []);
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    headline: row.headline,
+    profileUrl: row.profileUrl,
+    attentionTier: row.attentionTier === "dormant" ? "dormant" : "stamped",
+    completenessState: derivePersonCompleteness({
+      headline: row.headline,
+      about: row.about,
+      lastProfileSyncAt: row.lastProfileSyncAt,
+      roleCount: row.roleCount,
+      hasProfileSnapshot: row.hasProfileSnapshot,
+      linkedArtifactCount: row.linkedArtifactCount,
+    }),
+    linkedArtifactCount: row.linkedArtifactCount,
+    href: `/person/${row.id}`,
+  }));
 }
 
 export async function readArchiveCounts(sql: ReturnType<typeof postgres>): Promise<ArchiveCounts> {
-  const [tierRows, embedStats] = await Promise.all([
+  const [tierRows, embedStats, completenessRows] = await Promise.all([
     sql<{ tier: string; count: number }[]>`
       select r.attention_tier as tier, count(*)::int as count
       from public.object_ref r
@@ -1498,17 +1690,50 @@ export async function readArchiveCounts(sql: ReturnType<typeof postgres>): Promi
           select count(*)::int from public.person p
           join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
           where p.profile_embedding is null
+            and (
+              (p.headline is not null and length(trim(p.headline)) > 0)
+              or (p.about is not null and length(trim(p.about)) > 0)
+              or exists (select 1 from public.role ro where ro.person_id = p.id)
+            )
             and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
         ) as "unembeddedPeople",
         (
           select count(*)::int from public.artifact a
-          join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
+          join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null
           where a.item_embedding is null
             and a.body_text is not null
             and length(trim(a.body_text)) > 0
             and not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
         ) as "unembeddedArtifacts"
     `.catch(() => [{ unembeddedPeople: 0, unembeddedArtifacts: 0 }]),
+    sql<{ state: string; count: number }[]>`
+      select
+        case
+          when p.last_profile_sync_at is not null
+            or (p.about is not null and exists (select 1 from public.role ro where ro.person_id = p.id))
+            then 'full_profile'
+          when exists (
+            select 1 from public.artifact a
+            join public.object_ref ar on ar.id = a.id and ar.archived_at is null
+            where a.person_id = p.id
+               or exists (
+                 select 1 from public.relationship rel
+                 where rel.from_object_id = a.id and rel.to_object_id = p.id
+                   and rel.predicate = 'authored_by' and rel.state = 'active'
+               )
+          ) then 'partial_posts_only'
+          when (p.headline is not null and length(trim(p.headline)) > 0)
+            or (p.about is not null and length(trim(p.about)) > 0)
+            or exists (select 1 from public.role ro where ro.person_id = p.id)
+            then 'stub_oneliner'
+          else 'stub_identity_only'
+        end as state,
+        count(*)::int as count
+      from public.person p
+      join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null
+      where not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+      group by 1
+    `.catch(() => []),
   ]);
 
   const stampedCount = tierRows.find((r) => r.tier === "stamped")?.count ?? 0;
@@ -1517,12 +1742,20 @@ export async function readArchiveCounts(sql: ReturnType<typeof postgres>): Promi
   const unembeddedArtifacts = embedStats[0]?.unembeddedArtifacts ?? 0;
   const indexedDormantCount = Math.max(0, dormantCount - unembeddedPeople - unembeddedArtifacts);
 
+  const completeness: CompletenessCounts = {
+    stubIdentityOnly: completenessRows.find((r) => r.state === "stub_identity_only")?.count ?? 0,
+    stubOneliner: completenessRows.find((r) => r.state === "stub_oneliner")?.count ?? 0,
+    partialPostsOnly: completenessRows.find((r) => r.state === "partial_posts_only")?.count ?? 0,
+    fullProfile: completenessRows.find((r) => r.state === "full_profile")?.count ?? 0,
+  };
+
   return {
     stampedCount,
     dormantCount,
     indexedDormantCount,
     unembeddedPeople,
     unembeddedArtifacts,
+    completeness,
   };
 }
 
@@ -1530,8 +1763,9 @@ export async function listImportDashboardState(sql: ReturnType<typeof postgres>)
   activeJobs: ImportBatchSnapshot[];
   history: ImportBatchSnapshot[];
   counts: ArchiveCounts;
+  hydrationQueue: HydrationQueueItem[];
 }> {
-  const [batchRows, counts] = await Promise.all([
+  const [batchRows, counts, hydrationQueue] = await Promise.all([
     sql<ImportBatchRowInput[]>`
       select id, source_kind as "sourceKind", file_name as "fileName", status,
              total_rows as "totalRows", inserted_count as "insertedCount",
@@ -1543,6 +1777,7 @@ export async function listImportDashboardState(sql: ReturnType<typeof postgres>)
       limit 12
     `.catch(() => []),
     readArchiveCounts(sql),
+    readHydrationQueue(sql, { state: "all", limit: 20 }),
   ]);
 
   const snapshots = batchRows.map((row) =>
@@ -1555,7 +1790,7 @@ export async function listImportDashboardState(sql: ReturnType<typeof postgres>)
   const activeJobs = snapshots.filter((s) => s.dbStatus === "running");
   const history = snapshots;
 
-  return { activeJobs, history, counts };
+  return { activeJobs, history, counts, hydrationQueue };
 }
 
 export async function markBatchDismissedStale(

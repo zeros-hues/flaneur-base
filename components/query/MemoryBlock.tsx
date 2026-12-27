@@ -6,20 +6,20 @@ import { ms } from "./timing";
 
 function evidenceLabel(evidence: MemoryResult["items"][number]["evidence"][number]): string {
   if (evidence.provenance?.trajectory) {
-    return "Your reviewed trajectory — explicit owner claim, not independently verified";
+    return "Your reviewed trajectory (explicit owner claim, not independently verified)";
   }
   if (evidence.provenance?.relationship) {
     const rel = evidence.provenance.relationship;
     if (rel.predicate === "associated_with_concept") {
-      return "Your reviewed Concept association — interpretation, not a source mention";
+      return "Your reviewed Concept association (interpretation, not a source mention)";
     }
     if ("organisationId" in rel) {
-      return "Your reviewed education/employment assertion — not independently verified";
+      return "Your reviewed education/employment assertion (not independently verified)";
     }
     if (rel.predicate === "authored_by") {
-      return "Your reviewed authorship decision — not independently verified";
+      return "Your reviewed authorship decision (not independently verified)";
     }
-    return "Your reviewed profile association — not independently verified";
+    return "Your reviewed profile association (not independently verified)";
   }
   if (evidence.layer === "user") {
     return evidence.provenance?.legacyNoteId ? "Earlier saved words" : "Your words / confirmation";
@@ -170,7 +170,7 @@ export function MemoryBlock({ block, at }: { block: MemoryResult; at: number }) 
                         {evidence.provenance.relationship.predicate === "educated_at" ? "Studied at" : "Worked at"}{" "}
                         {evidence.provenance.relationship.organisationLabel}
                         {evidence.provenance.relationship.fieldOfStudy &&
-                          ` — ${evidence.provenance.relationship.fieldOfStudy}`}
+                          ` · ${evidence.provenance.relationship.fieldOfStudy}`}
                       </p>
                     )}
 

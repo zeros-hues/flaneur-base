@@ -1,6 +1,12 @@
 // Pure Person Dossier (Field Dossier — Luminous Edition) view-model.
 // Scrubs scraped LinkedIn noise and raw ISO timestamps while keeping all Four Truth Layers strictly distinct.
 
+import {
+  derivePersonCompleteness,
+  personCompletenessBroadsheetNote,
+  personCompletenessSlipLabel,
+  type PersonCompletenessState,
+} from "@/lib/memory/completeness";
 import type { PersonProfileSynthesis } from "@/lib/processing/synthesis-prompts";
 
 export interface PersonViewModelInput {
@@ -12,10 +18,15 @@ export interface PersonViewModelInput {
   photoUrl?: string | null;
   profileUrl: string | null;
   firstCapturedAt?: Date | string | null;
+  lastProfileSyncAt?: Date | string | null;
   archivedAt: Date | string | null;
   attentionTier: "stamped" | "dormant";
   promotedAt?: Date | string | null;
   specimenSnapshotId?: string | null;
+  skillCount?: number;
+  hasProfileSnapshot?: boolean;
+  linkedArtifactCount?: number;
+  schools?: Array<{ id: string }>;
   holisticSynthesis?: {
     id: string;
     recordedAt: string;
@@ -49,6 +60,9 @@ export interface PersonBroadsheetModel {
   portraitCaption: string;
   billetMetaLine: string;
   primaryNotePreview: string | null;
+  completenessState: PersonCompletenessState;
+  completenessLabel: string | null;
+  completenessNote: string | null;
   holisticSynthesis: {
     id: string;
     updatedLabel: string;
@@ -157,6 +171,19 @@ export function buildPersonViewModel(input: PersonViewModelInput): PersonBroadsh
   const primaryNotePreview =
     input.authoredNotes[0]?.body.trim() || input.notes[0]?.body.trim() || null;
 
+  const completenessState = derivePersonCompleteness({
+    headline: cleanedHeadline,
+    about: input.about,
+    lastProfileSyncAt: input.lastProfileSyncAt,
+    roleCount: input.roles.length,
+    educationCount: input.schools?.length ?? 0,
+    skillCount: input.skillCount ?? 0,
+    hasProfileSnapshot: input.hasProfileSnapshot ?? false,
+    linkedArtifactCount: input.linkedArtifactCount ?? 0,
+  });
+  const completenessLabel = personCompletenessSlipLabel(completenessState);
+  const completenessNote = personCompletenessBroadsheetNote(completenessState);
+
   const holisticSynthesis = input.holisticSynthesis
     ? {
         id: input.holisticSynthesis.id,
@@ -186,6 +213,9 @@ export function buildPersonViewModel(input: PersonViewModelInput): PersonBroadsh
     portraitCaption,
     billetMetaLine,
     primaryNotePreview,
+    completenessState,
+    completenessLabel,
+    completenessNote,
     holisticSynthesis,
   };
 }

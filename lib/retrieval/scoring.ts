@@ -1,14 +1,36 @@
 import { SCORING_CONFIG, type ScoringConfig } from "./scoring-config";
-import type { Candidate, Evidence } from "./evidence";
+import { recallWords, recallWordMatches } from "./recall-words";
+import type { Candidate } from "./evidence";
 import type { CompositeScoreBreakdown, RetrievalReason, SemanticCandidate } from "./semantic-types";
 
-const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase("en").trim();
-const words = (text: string) => new Set(normalize(text).match(/[\p{L}\p{N}]+/gu) ?? []);
+/**
+ * Conversational / grammatical filler words that should never bypass semantic relevance
+ * on their own in Resurface mode (e.g., "worth", "knowing", "before", "things", "good").
+ */
+const CONVERSATIONAL_FILLER = new Set([
+  "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "for", "with", "at", "by", "from", "about",
+  "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does", "did",
+  "i", "me", "my", "we", "you", "your", "they", "them", "who", "what", "which", "where", "when", "why", "how",
+  "that", "this", "these", "those", "it", "its", "into", "could", "would", "should", "can", "might", "may",
+  "before", "after", "around", "during", "through", "over", "under", "between", "against",
+  "worth", "knowing", "know", "knew", "things", "thing", "good", "best", "better", "great", "bad",
+  "people", "person", "someone", "anyone", "everyone", "something", "anything", "everything",
+  "make", "makes", "making", "made", "get", "getting", "got", "give", "giving", "take", "taking",
+  "want", "need", "wish", "really", "actually", "just", "very", "much", "more", "most", "some", "many",
+  "ever", "never", "always", "still", "even", "also", "like", "way", "ways", "time", "earlier", "later",
+  "saved", "save", "posts", "post", "articles", "article", "notes", "note", "find", "looking", "help",
+  "working", "trying", "thinking", "using", "based", "related", "relevant", "changing", "change",
+]);
+
+/** Max cosine drop below peak semantic hit allowed for zero/weak-lexical candidates. */
+const RELATIVE_SEMANTIC_BAND = 0.065;
 
 export interface ScoreCandidateParams {
   candidate: Candidate;
   terms: string[];
   semanticCandidate?: SemanticCandidate;
+  /** Highest semantic score observed across the candidate pool for relative-band pruning. */
+  topSemanticScore?: number;
   config?: ScoringConfig;
 }
 
@@ -26,19 +48,35 @@ export function computeResurfaceScore({
   candidate,
   terms,
   semanticCandidate,
+  topSemanticScore,
   config = SCORING_CONFIG,
 }: ScoreCandidateParams): CompositeScoreBreakdown {
   const { weights, floors } = config;
 
-  // 1. Lexical Component
+  // 1. Inflection-Aware Lexical Component (recallWords handles singular/plural & -ed tense cleanly)
   const activeEvidence = candidate.evidence.filter((e) => e.objectId === candidate.id && !e.filterOnly);
-  const candidateWords = new Set(activeEvidence.flatMap((e) => [...words(e.text)]));
-  const distinctQueryWords = [...new Set(terms.flatMap((t) => [...words(t)]))];
-  
-  const coveredCount = distinctQueryWords.filter((w) => candidateWords.has(w)).length;
-  const lexicalCoverage = distinctQueryWords.length > 0 ? (coveredCount / distinctQueryWords.length) : 0;
+  const candidateForms = new Set<string>();
+  for (const ev of activeEvidence) {
+    for (const forms of recallWords(ev.text).values()) {
+      for (const form of forms) candidateForms.add(form);
+    }
+  }
 
-  // 2. Semantic Component
+  const allQueryTerms = [...recallWords(terms.join(" ")).entries()];
+  const substantiveTerms = allQueryTerms.filter(([word]) => word.length >= 2 && !CONVERSATIONAL_FILLER.has(word));
+  // Only fall back to all tokens if the query contains nothing but filler words.
+  const effectiveQueryTerms = substantiveTerms.length > 0 ? substantiveTerms : allQueryTerms;
+  const allTermsWereFiller = substantiveTerms.length === 0 && allQueryTerms.length > 0;
+
+  let coveredCount = 0;
+  for (const [, forms] of effectiveQueryTerms) {
+    if (recallWordMatches(forms, candidateForms)) {
+      coveredCount += 1;
+    }
+  }
+  const lexicalCoverage = effectiveQueryTerms.length > 0 ? coveredCount / effectiveQueryTerms.length : 0;
+
+  // 2. Semantic Component (Meaning-First)
   let rawSemantic = semanticCandidate?.score ?? candidate.semanticScore ?? 0;
   if (rawSemantic < floors.minSemanticFloor) {
     rawSemantic = 0;
@@ -58,30 +96,42 @@ export function computeResurfaceScore({
 
   // Composite Calculation
   const semanticComponent = rawSemantic * weights.semantic;
-  const lexicalComponent = lexicalCoverage * weights.lexical;
+  const lexicalComponent = allTermsWereFiller ? 0 : lexicalCoverage * weights.lexical;
   const userSalienceComponent = userSalienceScore * weights.userSalience;
   const conceptComponent = conceptScore * weights.conceptBoost;
 
   // When semantic/concept embeddings are unavailable (rawSemantic === 0 && conceptScore === 0),
-  // pure-lexical fallback rescales lexical coverage so strong term hits (>= 0.6 coverage) can
-  // qualify above minQualificationScore instead of being mathematically capped at weights.lexical (0.25).
-  const isPureLexicalFallback = rawSemantic === 0 && conceptScore === 0 && distinctQueryWords.length > 0;
+  // pure-lexical fallback maps strong substantive coverage ([0.6..1.0] -> [0.44..0.54]) so exact
+  // lexical hits still qualify above minQualificationScore without outranking candidates that have
+  // BOTH strong semantic and lexical evidence.
+  const isPureLexicalFallback = rawSemantic === 0 && conceptScore === 0 && effectiveQueryTerms.length > 0;
   const compositeScore = isPureLexicalFallback
-    ? Math.min(1, lexicalCoverage * 0.70 + userSalienceComponent)
+    ? allTermsWereFiller || lexicalCoverage < 0.6
+      ? 0
+      : Math.min(0.58, 0.44 + (lexicalCoverage - 0.6) * 0.25 + userSalienceComponent)
     : semanticComponent + lexicalComponent + userSalienceComponent + conceptComponent;
+
+  // Relative semantic floor: keeps zero/weak-lexical conceptual results tight around the query's
+  // real semantic peak while allowing meaning-first matches >= weakSemanticFloor (0.60) to qualify.
+  const effectiveSemanticFloor =
+    topSemanticScore !== undefined && topSemanticScore > floors.weakSemanticFloor
+      ? Math.max(floors.weakSemanticFloor, Math.round((topSemanticScore - RELATIVE_SEMANTIC_BAND) * 1000) / 1000)
+      : floors.weakSemanticFloor;
 
   // Qualification Gates:
   // - Must meet minQualificationScore
-  // - If zero lexical coverage, must meet weakSemanticFloor (or conceptMatchFloor)
-  // - If zero semantic score, must have high lexical coverage (>= 0.6; cannot pass on weak 1-token mention)
+  // - Anti-noise guardrail: when lexicalCoverage < 0.5 (zero or weak partial/filler overlap),
+  //   enforce the calibrated semantic relevance floor (or conceptMatchFloor) so incidental
+  //   single-word hits never bypass semantic relevance.
+  // - Pure lexical fallback (no embeddings) requires strong substantive coverage (>= 0.6).
   let qualifies = compositeScore >= floors.minQualificationScore;
-  if (distinctQueryWords.length > 0 && lexicalCoverage === 0) {
-    if (rawSemantic < floors.weakSemanticFloor && conceptScore < floors.conceptMatchFloor) {
+  const weakOrAbsentLexical = effectiveQueryTerms.length > 0 && (allTermsWereFiller || lexicalCoverage < 0.5);
+  if (weakOrAbsentLexical) {
+    if (rawSemantic < effectiveSemanticFloor && conceptScore < floors.conceptMatchFloor) {
       qualifies = false;
     }
   }
-  if (rawSemantic === 0 && conceptScore === 0 && distinctQueryWords.length > 0 && lexicalCoverage < 0.6) {
-    // Pure lexical candidate in resurface mode must cover significant portion of query terms
+  if (rawSemantic === 0 && conceptScore === 0 && effectiveQueryTerms.length > 0 && (allTermsWereFiller || lexicalCoverage < 0.6)) {
     qualifies = false;
   }
 

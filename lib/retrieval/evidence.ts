@@ -191,6 +191,10 @@ export function retrieveEvidence(request: Request, candidates: Candidate[]) {
   }
   const terms = [...new Set(request.terms.flatMap((term) => [...words(term)]))];
   const recallTerms=recallWords(request.terms.join(' '));
+  const topSemanticScore =
+    request.mode === "resurface"
+      ? candidates.reduce((best, c) => Math.max(best, c.semanticScore ?? 0), 0)
+      : undefined;
   const ranked: { candidate: Candidate; score: number; uncertain: boolean; evidenceIds: string[] }[] = [];
   for (const candidate of candidates) {
     const { byId, uncertain, excluded, datedEvidence } = qualifyCandidate(request, candidate);
@@ -199,6 +203,7 @@ export function retrieveEvidence(request: Request, candidates: Candidate[]) {
       const breakdown = computeResurfaceScore({
         candidate,
         terms: request.terms,
+        topSemanticScore,
       });
       if (!breakdown.qualifies) continue;
       const relevant = [...byId.values()].filter((e) => !e.filterOnly);
@@ -207,7 +212,8 @@ export function retrieveEvidence(request: Request, candidates: Candidate[]) {
         if (e.layer === "user" || e.id.startsWith("legacy-note:")) evidenceIds.add(e.id);
       }
       for (const e of relevant) {
-        if (terms.some((term) => words(e.text).has(term))) evidenceIds.add(e.id);
+        const evForms = new Set([...recallWords(e.text).values()].flatMap((forms) => [...forms]));
+        if ([...recallTerms.values()].some((qForms) => recallWordMatches(qForms, evForms))) evidenceIds.add(e.id);
       }
       if (!evidenceIds.size && relevant[0]) evidenceIds.add(relevant[0].id);
       for (const fact of candidate.facts) {

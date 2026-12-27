@@ -1,6 +1,12 @@
-import { desc, eq } from "drizzle-orm";
-import { headlineHistory, organisation, person, role } from "@/db/schema";
+import { createHash } from "node:crypto";
+import { and, desc, eq, or, sql } from "drizzle-orm";
+import { headlineHistory, objectRef, organisation, person, role, sourceIdentity } from "@/db/schema";
 import type { Db } from "@/lib/db";
+import {
+  CONNECTIONS_CSV_ADAPTER_ID,
+  CONNECTIONS_CSV_URL_IDENTITY_KIND,
+  normalizeLinkedinProfileUrl,
+} from "@/lib/import/connections-csv";
 import { precisionRank } from "@/lib/parsers/dates";
 import type { ParsedDate, ParsedProfile, ParsedRole, Section } from "@/lib/parsers/types";
 import { mergeEducation, mergeSkills, upsertCoverage } from "./merge-details";
@@ -128,18 +134,56 @@ async function mergeExperience(tx: Tx, personId: string, section: Section<Parsed
   return changes;
 }
 
+/**
+ * Resolves an existing active person by canonical normalized LinkedIn profile URL (slash/case-insensitive)
+ * or `linkedin_csv` `source_identity`, preventing duplicates when upgrading dormant CSV stubs.
+ */
+export async function findPersonByProfileUrl(tx: Tx, rawUrl: string) {
+  const normalized = normalizeLinkedinProfileUrl(rawUrl) ?? rawUrl.trim();
+  const withoutSlash = normalized.replace(/\/+$/, "");
+  const externalKey = createHash("sha256").update(normalized).digest("hex");
+
+  const [byUrl] = await tx
+    .select()
+    .from(person)
+    .where(
+      or(
+        eq(person.profileUrl, rawUrl),
+        sql`lower(${person.profileUrl}) = ${normalized.toLowerCase()}`,
+        sql`lower(${person.profileUrl}) = ${withoutSlash.toLowerCase()}`,
+      ),
+    )
+    .limit(1);
+  if (byUrl) return byUrl;
+
+  const [byIdentity] = await tx
+    .select({ p: person })
+    .from(sourceIdentity)
+    .innerJoin(person, eq(person.id, sourceIdentity.objectId))
+    .where(
+      and(
+        eq(sourceIdentity.adapterId, CONNECTIONS_CSV_ADAPTER_ID),
+        eq(sourceIdentity.identityKind, CONNECTIONS_CSV_URL_IDENTITY_KIND),
+        eq(sourceIdentity.externalKey, externalKey),
+      ),
+    )
+    .limit(1);
+  return byIdentity?.p ?? null;
+}
+
 /** Merges only the sections present in this snapshot. Never touches notes. */
 export async function mergeProfile(tx: Tx, parsed: ParsedProfile, snap: SnapshotRef): Promise<MergeDiff> {
   const changes: string[] = [];
   const top = parsed.topcard;
-  let [current] = await tx.select().from(person).where(eq(person.profileUrl, parsed.profileUrl));
+  const canonicalUrl = normalizeLinkedinProfileUrl(parsed.profileUrl) ?? parsed.profileUrl;
+  let current = await findPersonByProfileUrl(tx, canonicalUrl);
 
   if (!current) {
     if (!top) throw new Error("cannot create a person without a top card (validation should have caught this)");
-    [current] = await tx
+    const [inserted] = await tx
       .insert(person)
       .values({
-        profileUrl: parsed.profileUrl,
+        profileUrl: canonicalUrl,
         name: top.name,
         headline: top.headline,
         about: parsed.about ?? null,
@@ -149,7 +193,8 @@ export async function mergeProfile(tx: Tx, parsed: ParsedProfile, snap: Snapshot
         lastProfileSyncAt: snap.capturedAt,
       })
       .returning();
-    if (!current) throw new Error("person insert returned no row");
+    if (!inserted) throw new Error("person insert returned no row");
+    current = inserted;
     changes.push(`new person ${top.name}`);
   } else if (!current.lastProfileSyncAt || current.lastProfileSyncAt <= snap.capturedAt) {
     // Scalar fields: the newest snapshot wins, but an absent value never blanks a present one.
@@ -170,6 +215,14 @@ export async function mergeProfile(tx: Tx, parsed: ParsedProfile, snap: Snapshot
     }
     await tx.update(person).set(patch).where(eq(person.id, current.id));
     if (updated.length) changes.push(`updated ${updated.join(", ")}`);
+    // Explicit Le Billet profile capture upgrades a dormant stub cleanly into the stamped trail.
+    await tx
+      .update(objectRef)
+      .set({
+        attentionTier: "stamped",
+        promotedAt: sql`coalesce(${objectRef.promotedAt}, ${snap.capturedAt})`,
+      })
+      .where(and(eq(objectRef.id, current.id), eq(objectRef.attentionTier, "dormant")));
   }
 
   if (top?.headline) {

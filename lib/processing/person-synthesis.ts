@@ -10,6 +10,10 @@ import { EMBEDDING_DIMENSIONS } from "../../db/schema/columns";
 import { databaseTimestamp } from "../database-timestamp";
 import { EMBEDDING_MODEL, LLM_MODEL } from "../enrich/config";
 import { embed, toVectorLiteral } from "../enrich/gemini";
+import {
+  derivePersonCompleteness,
+  evaluatePersonSynthesisEligibility,
+} from "../memory/completeness";
 import { migrationId } from "../migration/identity";
 import { enqueueInTransaction } from "./enqueue";
 import { inputFingerprint } from "./fingerprint";
@@ -123,9 +127,16 @@ export async function readPersonSynthesisContext(
   personId: string,
 ): Promise<PersonSynthesisContext | null> {
   const [personRow] = await sql<
-    { id: string; name: string; headline: string | null; about: string | null; location: string | null }[]
+    {
+      id: string;
+      name: string;
+      headline: string | null;
+      about: string | null;
+      location: string | null;
+      lastProfileSyncAt: Date | string | null;
+    }[]
   >`
-    select p.id, p.name, p.headline, p.about, p.location
+    select p.id, p.name, p.headline, p.about, p.location, p.last_profile_sync_at as "lastProfileSyncAt"
     from public.person p
     join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null
     where p.id = ${personId}
@@ -286,8 +297,26 @@ export async function readPersonSynthesisContext(
     new Set([...userObsRows.map((o) => o.id), ...extractedRows.map((e) => e.id)]),
   );
 
+  const completenessState = derivePersonCompleteness({
+    headline: personRow.headline,
+    about: personRow.about,
+    lastProfileSyncAt: personRow.lastProfileSyncAt,
+    roleCount: roles.length,
+    educationCount: education.length,
+    skillCount: skillRows.length,
+    hasProfileSnapshot: directSnapshots.length > 0,
+    linkedArtifactCount: artifacts.length,
+    linkedArtifactChars: artifacts.reduce((sum, a) => sum + a.text.length, 0),
+  });
+
   return {
-    person: personRow,
+    person: {
+      id: personRow.id,
+      name: personRow.name,
+      headline: personRow.headline,
+      about: personRow.about,
+      location: personRow.location,
+    },
     roles,
     education,
     skills: skillRows.map((s) => s.name),
@@ -297,11 +326,27 @@ export async function readPersonSynthesisContext(
     extractedFacts: extractedRows,
     validSnapshotIds,
     validObservationIds,
+    completenessState,
   };
+}
+
+function personContextEligibility(ctx: PersonSynthesisContext) {
+  return evaluatePersonSynthesisEligibility({
+    headline: ctx.person.headline,
+    about: ctx.person.about,
+    lastProfileSyncAt: ctx.completenessState === "full_profile" ? "synced" : null,
+    roleCount: ctx.roles.length,
+    educationCount: ctx.education.length,
+    skillCount: ctx.skills.length,
+    hasProfileSnapshot: ctx.validSnapshotIds.length > 0,
+    linkedArtifactCount: ctx.artifacts.length,
+    linkedArtifactChars: ctx.artifacts.reduce((sum, a) => sum + a.text.length, 0),
+  });
 }
 
 /**
  * Enqueues a fresh `enrich:object:<personId>` job keyed on `personSynthesisFingerprint(ctx)`.
+ * Hard-gated against stub_identity_only / stub_oneliner records so sparse profiles never fabricate synthesis.
  * Supersedes any older queued/leased synthesis job for this person automatically.
  */
 export async function schedulePersonSynthesis(
@@ -310,6 +355,8 @@ export async function schedulePersonSynthesis(
 ): Promise<{ jobId: string; fingerprint: string } | null> {
   const ctx = await readPersonSynthesisContext(sql, personId);
   if (!ctx) return null;
+  const eligibility = personContextEligibility(ctx);
+  if (!eligibility.eligible) return null;
   const fingerprint = personSynthesisFingerprint(ctx);
   const jobId = await enqueueInTransaction(sql, {
     kind: "enrich",
@@ -341,7 +388,17 @@ export async function applyPersonSynthesis(
     throw new Error("PERSON_SYNTHESIS_STALE");
   }
 
-  const validated = personProfileSynthesisSchema.parse(input.synthesis);
+  const eligibility = personContextEligibility(ctx);
+  if (!eligibility.eligible) {
+    throw new Error("PERSON_SYNTHESIS_INSUFFICIENT_SIGNAL");
+  }
+
+  const rawValidated = personProfileSynthesisSchema.parse(input.synthesis);
+  // Hard truth-layer guardrail: never persist inferred career trajectory arcs with < 2 milestones.
+  const validated: PersonProfileSynthesis =
+    ctx.roles.length + ctx.education.length < 2
+      ? { ...rawValidated, trajectory_arcs: [] }
+      : rawValidated;
   const groundedRefs = filterGroundedEvidenceRefs(validated.evidence_refs, ctx);
   const vec = checkedPersonVector(input.vector);
 
@@ -377,6 +434,7 @@ export async function applyPersonSynthesis(
       inputFingerprint: input.fingerprint,
       model: LLM_MODEL,
       promptVersion: PERSON_SYNTHESIS_PROMPT_VERSION,
+      completenessState: eligibility.state,
     };
 
     await sql`

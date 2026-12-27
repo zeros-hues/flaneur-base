@@ -4,7 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { loadAtlas } from "@/lib/atlas/load";
 import "@/components/atlas/atlas.css";
 
-export const metadata: Metadata = { title: "atlas — flaneur" };
+export const metadata: Metadata = { title: "Atlas · Flaneur" };
 export const dynamic = "force-dynamic";
 
 export default async function AtlasPage() {

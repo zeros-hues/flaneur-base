@@ -623,6 +623,167 @@
   color: var(--margin-text);
 }
 
+/* Profile Hydration Ledger (Luminous Edition: flat hairlines, zero drop shadows, zero pills) */
+.hydration-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.hydration-stat {
+  padding: 12px 12px 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid var(--hairline-subtle);
+}
+
+.hydration-stat:not(:first-child) {
+  padding-left: 12px;
+}
+
+.hydration-stat:last-child {
+  border-right: 0;
+  padding-right: 0;
+}
+
+.hydration-stat__label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--margin-text);
+}
+
+.hydration-stat__value {
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.hydration-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 4px;
+  border-bottom: 1px solid var(--hairline-subtle);
+}
+
+.hydration-filter {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--margin-text);
+  cursor: pointer;
+  transition: color var(--motion-utility) linear, border-color var(--motion-utility) var(--ease-paper);
+}
+
+.hydration-filter:hover,
+.hydration-filter:focus-visible {
+  outline: none;
+  color: var(--ink);
+}
+
+.hydration-filter--active {
+  color: var(--ink);
+  border-bottom-color: var(--highlight);
+}
+
+.hydration-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hydration-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--hairline-subtle);
+}
+
+.hydration-row:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.hydration-row__main {
+  min-width: 0;
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hydration-row__name {
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+  align-self: flex-start;
+}
+
+.hydration-row__meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--margin-text);
+}
+
+.hydration-row__headline {
+  margin: 2px 0 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-quiet);
+  overflow-wrap: anywhere;
+}
+
+.hydration-row__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  .hydration-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hydration-stat {
+    padding: 10px 8px 10px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline-subtle);
+  }
+  .hydration-stat:not(:first-child) {
+    padding-left: 0;
+  }
+  .hydration-stat:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+}
+
 /* ---- Archive & Import Dedicated Workspace --------------------------------- */
 
 .archive-workspace {

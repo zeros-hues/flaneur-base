@@ -1,5 +1,10 @@
 import type postgres from "postgres";
 import { embed, toVectorLiteral } from "../enrich/gemini";
+import {
+  completenessRankMultiplier,
+  derivePersonCompleteness,
+  type PersonCompletenessState,
+} from "../memory/completeness";
 import type { SemanticCandidate, SemanticConceptMatch } from "./semantic-types";
 import { SCORING_CONFIG } from "./scoring-config";
 
@@ -13,12 +18,46 @@ function extractDomain(url?: string | null): string | undefined {
   }
 }
 
+const QUERY_EMBED_CACHE_MAX = 200;
+const QUERY_EMBED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const queryEmbedCache = new Map<
+  string,
+  { queryVector: number[]; conceptQueryVector: number[]; storedAt: number }
+>();
+
+function readCachedQueryVectors(normalizedKey: string): { queryVector: number[]; conceptQueryVector: number[] } | null {
+  const hit = queryEmbedCache.get(normalizedKey);
+  if (!hit) return null;
+  if (Date.now() - hit.storedAt > QUERY_EMBED_CACHE_TTL_MS) {
+    queryEmbedCache.delete(normalizedKey);
+    return null;
+  }
+  // Refresh LRU order
+  queryEmbedCache.delete(normalizedKey);
+  queryEmbedCache.set(normalizedKey, hit);
+  return { queryVector: hit.queryVector, conceptQueryVector: hit.conceptQueryVector };
+}
+
+function writeCachedQueryVectors(
+  normalizedKey: string,
+  queryVector: number[],
+  conceptQueryVector: number[],
+): void {
+  if (queryEmbedCache.has(normalizedKey)) queryEmbedCache.delete(normalizedKey);
+  queryEmbedCache.set(normalizedKey, { queryVector, conceptQueryVector, storedAt: Date.now() });
+  if (queryEmbedCache.size > QUERY_EMBED_CACHE_MAX) {
+    const oldestKey = queryEmbedCache.keys().next().value;
+    if (oldestKey !== undefined) queryEmbedCache.delete(oldestKey);
+  }
+}
+
 /**
  * Top-K semantic candidate generation in PostgreSQL using pgvector.
  * 
  * Rules:
  * - Query text is embedded using Gemini (RETRIEVAL_QUERY for artifacts/people, SEMANTIC_SIMILARITY for concepts).
- * - Queries are bounded to top-25 per entity type.
+ * - Query embeddings are LRU-cached (24h TTL, max 200 queries) for sub-second repeat searches & quota resilience.
+ * - Queries are bounded to top-50 artifacts / top-25 people & concepts.
  * - Results are ephemeral candidates for Resurface ranking, NEVER graph facts or observations.
  * - If Gemini or pgvector is unavailable, fails gracefully returning [] so retrieval degrades safely.
  */
@@ -26,21 +65,32 @@ export async function generateSemanticCandidates(
   sql: postgres.TransactionSql,
   queryText: string,
 ): Promise<SemanticCandidate[]> {
-  if (!queryText.trim()) return [];
+  const normalizedQuery = queryText.trim().replace(/\s+/g, " ");
+  if (!normalizedQuery) return [];
+  const cacheKey = normalizedQuery.toLowerCase();
 
   let queryVector: number[] | undefined;
   let conceptQueryVector: number[] | undefined;
 
-  try {
-    const [[qVec], [cVec]] = await Promise.all([
-      embed([queryText], "RETRIEVAL_QUERY"),
-      embed([queryText], "SEMANTIC_SIMILARITY"),
-    ]);
-    queryVector = qVec;
-    conceptQueryVector = cVec;
-  } catch {
-    // If embedding generation fails (missing key, network offline, etc.), degrade safely to []
-    return [];
+  const cached = readCachedQueryVectors(cacheKey);
+  if (cached) {
+    queryVector = cached.queryVector;
+    conceptQueryVector = cached.conceptQueryVector;
+  } else {
+    try {
+      const [[qVec], [cVec]] = await Promise.all([
+        embed([normalizedQuery], "RETRIEVAL_QUERY"),
+        embed([normalizedQuery], "SEMANTIC_SIMILARITY"),
+      ]);
+      queryVector = qVec;
+      conceptQueryVector = cVec;
+      if (queryVector && conceptQueryVector) {
+        writeCachedQueryVectors(cacheKey, queryVector, conceptQueryVector);
+      }
+    } catch {
+      // If embedding generation fails (missing key, quota exhausted, offline), degrade safely to []
+      return [];
+    }
   }
 
   if (!queryVector || !conceptQueryVector) return [];
@@ -48,7 +98,7 @@ export async function generateSemanticCandidates(
   const qLiteral = sql`${toVectorLiteral(queryVector)}::vector`;
   const cLiteral = sql`${toVectorLiteral(conceptQueryVector)}::vector`;
 
-  // 1. Stamped Artifact Candidates (top 25)
+  // 1. Stamped Artifact Candidates (top 50)
   const artifactRows = await sql<{
     id: string;
     personId: string | null;
@@ -62,7 +112,7 @@ export async function generateSemanticCandidates(
     where a.item_embedding is not null
       and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
     order by a.item_embedding <=> ${qLiteral} asc
-    limit 25
+    limit 50
   `;
 
   // 2. Stamped Person Candidates (top 25)
@@ -131,12 +181,17 @@ export async function generateSemanticCandidates(
     const conceptIds = strongConcepts.map((c) => c.id);
     const conceptMap = new Map(strongConcepts.map((c) => [c.id, { label: c.label, score: Number(c.similarity) }]));
 
-    // Find linked artifacts
+    // Find linked artifacts (always score with true item_embedding cosine, never inflated concept label cosine)
     const linkedArtifacts = await sql<{
       artifactId: string;
       conceptId: string;
+      personId: string | null;
+      sourceUrl: string | null;
+      similarity: number;
     }[]>`
-      select l.artifact_id as "artifactId", l.concept_id as "conceptId"
+      select l.artifact_id as "artifactId", l.concept_id as "conceptId",
+             artifact.person_id as "personId", artifact.source_url as "sourceUrl",
+             case when artifact.item_embedding is not null then 1 - (artifact.item_embedding <=> ${qLiteral}) else 0 end as similarity
       from public.concept_link l
       join public.artifact artifact on artifact.id=l.artifact_id
       join public.object_ref r on r.id = l.artifact_id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
@@ -165,21 +220,26 @@ export async function generateSemanticCandidates(
       } else {
         candidatesById.set(link.artifactId, {
           id: link.artifactId,
-          score: c.score * 0.9, // Concept bridge has slight discount compared to direct match
+          score: Number(link.similarity),
           kind: "artifact",
           source: "concept_bridge",
+          authorId: link.personId ?? undefined,
+          sourceDomain: extractDomain(link.sourceUrl),
           conceptMatches: [conceptMatch],
         });
       }
     }
 
-    // Find people with reviewed concept association
+    // Find people with reviewed concept association (score with true profile_embedding cosine)
     const associatedPeople = await sql<{
       personId: string;
       conceptId: string;
+      similarity: number;
     }[]>`
-      select r.from_object_id as "personId", r.to_object_id as "conceptId"
+      select r.from_object_id as "personId", r.to_object_id as "conceptId",
+             case when person.profile_embedding is not null then 1 - (person.profile_embedding <=> ${qLiteral}) else 0 end as similarity
       from public.relationship r
+      join public.person person on person.id = r.from_object_id
       join public.object_ref p on p.id = r.from_object_id and p.kind = 'person' and p.archived_at is null and p.attention_tier = 'stamped'
       where r.predicate = 'associated_with_concept' and r.state = 'active'
         and r.to_object_id = any(${conceptIds})
@@ -196,7 +256,7 @@ export async function generateSemanticCandidates(
       } else {
         candidatesById.set(assoc.personId, {
           id: assoc.personId,
-          score: c.score * 0.9,
+          score: Number(assoc.similarity),
           kind: "person",
           source: "concept_bridge",
           conceptMatches: [conceptMatch],
@@ -216,6 +276,7 @@ export interface DormantSearchResult {
   sourceUrl: string | null;
   score: number;
   matchBasis: "semantic" | "lexical";
+  completenessState?: PersonCompletenessState;
 }
 
 export interface DormantSearchOptions {
@@ -301,21 +362,40 @@ export async function searchDormantArchive(
         id: string;
         name: string;
         headline: string | null;
+        about?: string | null;
+        lastProfileSyncAt?: Date | string | null;
+        hasRole?: boolean;
         profileUrl: string | null;
         similarity: number;
       }[]>`
-        select p.id, p.name, p.headline, p.profile_url as "profileUrl",
+        select p.id, p.name, p.headline, p.about, p.last_profile_sync_at as "lastProfileSyncAt",
+               exists(select 1 from public.role ro where ro.person_id = p.id) as "hasRole",
+               p.profile_url as "profileUrl",
                1 - (p.profile_embedding <=> ${qLiteral}) as similarity
         from public.person p
         join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
         where p.profile_embedding is not null
+          and (
+            (p.headline is not null and length(trim(p.headline)) > 0)
+            or (p.about is not null and length(trim(p.about)) > 0)
+            or exists(select 1 from public.role ro where ro.person_id = p.id)
+          )
           and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
         order by p.profile_embedding <=> ${qLiteral} asc
         limit ${limit}
       `;
       for (const row of rows) {
-        const score = Number(row.similarity);
-        if (score >= minSemanticFloor) {
+        const rawScore = Number(row.similarity);
+        const completenessState = derivePersonCompleteness({
+          headline: row.headline,
+          about: row.about,
+          lastProfileSyncAt: row.lastProfileSyncAt,
+          roleCount: row.hasRole ? 1 : 0,
+        });
+        // Never allow topicless name-only stubs to surface via semantic vector recall.
+        if (completenessState === "stub_identity_only") continue;
+        const score = Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
+        if (rawScore >= minSemanticFloor) {
           byId.set(row.id, {
             id: row.id,
             kind: "person",
@@ -324,6 +404,7 @@ export async function searchDormantArchive(
             sourceUrl: row.profileUrl,
             score,
             matchBasis: "semantic",
+            completenessState,
           });
         }
       }
@@ -376,11 +457,13 @@ export async function searchDormantArchive(
         headline: string | null;
         about: string | null;
         location: string | null;
+        lastProfileSyncAt?: Date | string | null;
         profileUrl: string | null;
         roleText: string | null;
         eduText: string | null;
       }[]>`
-        select p.id, p.name, p.headline, p.about, p.location, p.profile_url as "profileUrl",
+        select p.id, p.name, p.headline, p.about, p.location, p.last_profile_sync_at as "lastProfileSyncAt",
+               p.profile_url as "profileUrl",
                (
                  select string_agg(concat_ws(' ', rl.title, org.display_name), ' · ')
                  from public.role rl
@@ -424,14 +507,25 @@ export async function searchDormantArchive(
           const haystack = [row.name, row.headline, row.about, row.location, row.roleText, row.eduText]
             .filter(Boolean)
             .join(" ");
+          const completenessState = derivePersonCompleteness({
+            headline: row.headline,
+            about: row.about,
+            lastProfileSyncAt: row.lastProfileSyncAt,
+            roleCount: row.roleText ? 1 : 0,
+            educationCount: row.eduText ? 1 : 0,
+          });
+          const rawScore = lexicalTokenScore(haystack, tokens);
+          const weightedScore =
+            Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
           byId.set(row.id, {
             id: row.id,
             kind: "person",
             label: row.name,
             subtitle: row.headline,
             sourceUrl: row.profileUrl,
-            score: lexicalTokenScore(haystack, tokens),
+            score: weightedScore,
             matchBasis: "lexical",
+            completenessState,
           });
         }
       }

@@ -13,8 +13,21 @@ const BAYER_4X4 = [
 // Module-level cache of snapshotId -> preserved originalPath (or null if none/unavailable).
 const snapshotMediaCache = new Map<string, string | null>();
 const snapshotMediaInflight = new Map<string, Promise<string | null>>();
+let snapshotMediaDisabled = false;
+
+function isKnownBlockedExternalPortrait(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "media.licdn.com" || host.endsWith(".licdn.com");
+  } catch {
+    return false;
+  }
+}
 
 function fetchSnapshotMediaUrl(snapshotId: string): Promise<string | null> {
+  if (snapshotMediaDisabled) {
+    return Promise.resolve(null);
+  }
   if (snapshotMediaCache.has(snapshotId)) {
     return Promise.resolve(snapshotMediaCache.get(snapshotId) ?? null);
   }
@@ -26,6 +39,10 @@ function fetchSnapshotMediaUrl(snapshotId: string): Promise<string | null> {
     cache: "no-store",
   })
     .then(async (res) => {
+      if (res.status === 503) {
+        snapshotMediaDisabled = true;
+        return null;
+      }
       if (!res.ok) return null;
       const payload = (await res.json()) as {
         items?: Array<{ originalPath?: string | null; state?: string }>;
@@ -329,6 +346,12 @@ export function ArchivalThumbnail({
   const reducedMotion = useReducedMotion();
   const resolvedSrc = useResolvedMediaSrc(src, snapshotId);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgFailed(false);
+  }, [resolvedSrc]);
 
   const width = variant === "dossier" ? 360 : 112;
   const height = variant === "dossier" ? 176 : 84;
@@ -402,15 +425,18 @@ export function ArchivalThumbnail({
   const cls = `street-media street-media--${variant} street-media--${kind}`;
 
   if (kind === "person") {
-    if (resolvedSrc) {
+    const usablePortraitSrc =
+      resolvedSrc && !imgFailed && !isKnownBlockedExternalPortrait(resolvedSrc) ? resolvedSrc : null;
+    if (usablePortraitSrc) {
       return (
         <div className={cls} aria-hidden="true">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={resolvedSrc}
+            src={usablePortraitSrc}
             alt=""
             className={`street-media__portrait${imgLoaded ? " street-media__portrait--loaded" : ""}`}
             onLoad={() => setImgLoaded(true)}
+            onError={() => setImgFailed(true)}
           />
         </div>
       );

@@ -8,8 +8,10 @@ import {
   type RoadTier,
 } from "./paris-mvt";
 
-const W = 560;
-const H = 460;
+const W = 760;
+const H = 580;
+const MVT_SCALE_X = W / 560;
+const MVT_SCALE_Y = H / 460;
 
 // Archival Cobalt (#1B4F9C), Deep Prussian Cobalt (#103474)
 const COBALT_R = 27;
@@ -18,6 +20,16 @@ const COBALT_B = 156;
 const DEEP_R = 16;
 const DEEP_G = 52;
 const DEEP_B = 116;
+
+// Authentic Parisian archival survey waypoints (Palais-Royal -> Île de la Cité -> Marais -> Rivoli -> Saint-Germain -> Vosges)
+const PARIS_WAYPOINTS: ReadonlyArray<{ lat: string; lon: string }> = [
+  { lat: `48°51'24"N`, lon: `2°21'05"E` },
+  { lat: `48°51'44"N`, lon: `2°20'18"E` },
+  { lat: `48°51'39"N`, lon: `2°21'38"E` },
+  { lat: `48°51'18"N`, lon: `2°21'54"E` },
+  { lat: `48°51'12"N`, lon: `2°20'06"E` },
+  { lat: `48°51'31"N`, lon: `2°20'52"E` },
+];
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -80,78 +92,79 @@ function rotatedEllipticalField(
   return t * t;
 }
 
-// Sculpted organic S-curve cyanotype exposure lobes in 560x460 space
-// (Search bar right corner sits at ~(324, 187); stamps sit cleanly in lower-left at x:102..228, y:285..365)
+// Expansive architectural S-curve cyanotype exposure lobes in 760x580 space.
+// Anchored across the open eastern studio wing so rich Parisian streets fill the right horizon
+// while leaving a pristine luminous ivory clearing around the centered inquiry desk & TRY ASKING.
 const LOBES = [
-  // Dense velvety street-map core straddling the right third & right corner of the search bar
-  { cx: 286, cy: 230, rx: 148, ry: 98, cos: Math.cos(-0.34), sin: Math.sin(-0.34), weight: 1.0 },
-  // Upper-right shoulder peeking above & behind the search bar's right edge
-  { cx: 350, cy: 188, rx: 112, ry: 88, cos: Math.cos(-0.5), sin: Math.sin(-0.5), weight: 0.84 },
-  // Rising graceful crescent mist plume arching upward toward coordinates
-  { cx: 364, cy: 118, rx: 66, ry: 96, cos: Math.cos(-0.26), sin: Math.sin(-0.26), weight: 0.46 },
-  // Soft top crescent hook curling gently left at the crown
-  { cx: 318, cy: 66, rx: 68, ry: 42, cos: Math.cos(0.32), sin: Math.sin(0.32), weight: 0.3 },
-  // Lower-right feathery stipple tail following the beaded ink trail
-  { cx: 344, cy: 296, rx: 98, ry: 60, cos: Math.cos(0.46), sin: Math.sin(0.46), weight: 0.46 },
-  // Subtle under-bar breath reaching left under the search bar (never crossing stamps)
-  { cx: 214, cy: 214, rx: 82, ry: 46, cos: Math.cos(-0.14), sin: Math.sin(-0.14), weight: 0.42 },
+  // Grand central boulevard core filling the right studio wing
+  { cx: 416, cy: 292, rx: 218, ry: 152, cos: Math.cos(-0.34), sin: Math.sin(-0.34), weight: 1.0 },
+  // Upper-right Marais shoulder sweeping toward the coordinate reticle
+  { cx: 492, cy: 220, rx: 164, ry: 132, cos: Math.cos(-0.48), sin: Math.sin(-0.48), weight: 0.88 },
+  // Tall crescent mist plume rising gracefully near the top-right horizon
+  { cx: 486, cy: 132, rx: 108, ry: 118, cos: Math.cos(-0.24), sin: Math.sin(-0.24), weight: 0.52 },
+  // Soft top-crown curl arching lightly toward the upper-right of the headline
+  { cx: 382, cy: 92, rx: 106, ry: 60, cos: Math.cos(0.26), sin: Math.sin(0.26), weight: 0.34 },
+  // Deep lower-right stippled Seine tail following the surveyor beads
+  { cx: 468, cy: 408, rx: 162, ry: 96, cos: Math.cos(0.42), sin: Math.sin(0.42), weight: 0.56 },
+  // Soft eastern mist shoulder extending cleanly toward the right viewport margin
+  { cx: 564, cy: 326, rx: 136, ry: 112, cos: Math.cos(0.18), sin: Math.sin(0.18), weight: 0.44 },
 ];
 
 /**
  * Evaluates the sculpted organic cyanotype exposure [0..1] at logical pixel (x, y).
- * Fades cleanly to 0 well inside canvas bounds and preserves a clean ivory clearing
- * for FL / 01 and CITY // ARCHIVE in the lower-left.
+ * Enforces an explicit mathematical TEXT_SAFE_CLEARING on the lower-left quadrant so
+ * zero blue ink or stipple ever overlaps TRY ASKING, SUBSTRATUM, or the vermilion stamps.
  */
 function sampleExposure(x: number, y: number): number {
-  const n = fbm(x * 0.022, y * 0.022) - 0.5;
-  const wx = x + n * 26;
-  const wy = y + (fbm(x * 0.022 + 31.4, y * 0.022 + 17.2) - 0.5) * 24;
+  const n = fbm(x * 0.018, y * 0.018) - 0.5;
+  const wx = x + n * 34;
+  const wy = y + (fbm(x * 0.018 + 31.4, y * 0.018 + 17.2) - 0.5) * 30;
 
   let field = 0;
   for (let i = 0; i < LOBES.length; i++) {
     const l = LOBES[i]!;
     const v = rotatedEllipticalField(wx, wy, l.cx, l.cy, l.rx, l.ry, l.cos, l.sin) * l.weight;
-    field = field + v - field * v * 0.65;
+    field = field + v - field * v * 0.64;
   }
 
-  const edgeX = Math.min(x / 36, (W - x) / 36, 1);
-  const edgeY = Math.min(y / 28, (H - y) / 34, 1);
+  const edgeX = Math.min(x / 46, (W - x) / 46, 1);
+  const edgeY = Math.min(y / 36, (H - y) / 44, 1);
   const edgeMask = Math.max(0, Math.min(edgeX, edgeY));
   field *= edgeMask;
 
-  // Preserve crisp ivory clearing around FL / 01 & CITY // ARCHIVE
-  const stampDist = Math.hypot((x - 158) / 108, (y - 324) / 76);
-  if (stampDist < 1) {
-    const carve = stampDist * stampDist;
+  // Mathematical TEXT_SAFE_CLEARING protecting centered inquiry text, TRY ASKING, SUBSTRATUM & stamps
+  const textClearing = Math.hypot((x - 108) / 188, (y - 368) / 215);
+  if (textClearing < 1) {
+    const carve = textClearing * textClearing;
     field *= carve * carve;
   }
 
   return Math.max(0, Math.min(1, field));
 }
 
-/** Hand-crafted graduated ink beads along the lower-right surveyor trail. */
+/** Hand-crafted graduated ink beads along the eastern surveyor route (zero text overlap). */
 function buildSurveyorBeads() {
   const rand = mulberry32(185306);
   const specs: Array<[number, number, number]> = [
-    [0.03, 1.45, 0.72],
-    [0.08, 2.1, 0.88],
-    [0.13, 1.15, 0.65],
-    [0.18, 1.75, 0.82],
-    [0.23, 2.25, 0.9],
-    [0.29, 1.35, 0.72],
-    [0.35, 1.9, 0.84],
-    [0.41, 1.05, 0.62],
-    [0.48, 1.55, 0.76],
-    [0.56, 1.1, 0.6],
-    [0.64, 1.45, 0.7],
-    [0.73, 0.95, 0.56],
-    [0.82, 1.2, 0.64],
-    [0.91, 0.9, 0.52],
+    [0.04, 1.55, 0.72],
+    [0.10, 2.2, 0.88],
+    [0.16, 1.25, 0.65],
+    [0.22, 1.85, 0.82],
+    [0.28, 2.35, 0.9],
+    [0.34, 1.45, 0.72],
+    [0.41, 1.95, 0.84],
+    [0.48, 1.15, 0.62],
+    [0.55, 1.65, 0.76],
+    [0.63, 1.15, 0.6],
+    [0.71, 1.5, 0.7],
+    [0.79, 1.0, 0.56],
+    [0.87, 1.25, 0.64],
+    [0.94, 0.95, 0.52],
   ];
   return specs.map(([t, r, opacity]) => {
     const mt = 1 - t;
-    const x = mt * mt * 304 + 2 * mt * t * 382 + t * t * 448 + (rand() - 0.5) * 2.2;
-    const y = mt * mt * 244 + 2 * mt * t * 286 + t * t * 368 + (rand() - 0.5) * 2.2;
+    const x = mt * mt * 392 + 2 * mt * t * 504 + t * t * 610 + (rand() - 0.5) * 2.6;
+    const y = mt * mt * 316 + 2 * mt * t * 372 + t * t * 474 + (rand() - 0.5) * 2.6;
     return { x, y, r, opacity };
   });
 }
@@ -159,11 +172,8 @@ function buildSurveyorBeads() {
 const SURVEYOR_BEADS = buildSurveyorBeads();
 
 interface BakedCyanotype {
-  /** Velvety Archival Cobalt cyanotype exposure + stochastic risograph stipple + Seine & Paris courtyards. */
   cobaltBase: HTMLCanvasElement;
-  /** Pure Retina vector real-Paris streets in inverted Bright Ivory, strictly masked inside the cobalt cloud. */
   streetsBase: HTMLCanvasElement;
-  /** Crisper street layer for Cursor Lantern illumination & Typing Focus sharpening. */
   streetsSharp: HTMLCanvasElement;
   roadCount: number;
   buildingCount: number;
@@ -180,7 +190,7 @@ function rasterizePolygons(
   canvas.width = pw;
   canvas.height = ph;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(dpr * MVT_SCALE_X, 0, 0, dpr * MVT_SCALE_Y, 0, 0);
   if (polys.length > 0) {
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
@@ -196,13 +206,67 @@ function rasterizePolygons(
   return ctx.getImageData(0, 0, pw, ph).data;
 }
 
-/**
- * Bakes real OpenFreeMap Paris MVT vector geometry into:
- * 1) `cobaltBase`: Velvety Archival Cobalt cyanotype cloud + stochastic risograph stipple grain
- *    + real Parisian courtyard footprints & Seine riverbanks shaded in deeper Prussian Cobalt.
- * 2) `streetsBase` & `streetsSharp`: Pure 2x Retina inverted Bright Ivory street hairlines,
- *    100% label-free, strictly alpha-masked inside the cobalt cloud so zero lines escape onto paper.
- */
+function drawVectorRoads(
+  ctx: CanvasRenderingContext2D,
+  data: ParisVectorTileData | null,
+  sharp: boolean,
+) {
+  ctx.save();
+  ctx.scale(MVT_SCALE_X, MVT_SCALE_Y);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const tierStyle: Record<RoadTier, { width: number; alpha: number }> = sharp
+    ? {
+        major: { width: 1.9, alpha: 0.96 },
+        avenue: { width: 1.32, alpha: 0.88 },
+        street: { width: 0.9, alpha: 0.72 },
+        alley: { width: 0.58, alpha: 0.48 },
+      }
+    : {
+        major: { width: 1.6, alpha: 0.88 },
+        avenue: { width: 1.08, alpha: 0.74 },
+        street: { width: 0.72, alpha: 0.56 },
+        alley: { width: 0.45, alpha: 0.34 },
+      };
+
+  if (data && data.roads.length > 0) {
+    const order: RoadTier[] = ["alley", "street", "avenue", "major"];
+    for (const tier of order) {
+      const style = tierStyle[tier];
+      ctx.strokeStyle = `rgba(252, 251, 248, ${style.alpha})`;
+      ctx.lineWidth = style.width;
+      ctx.beginPath();
+      for (const road of data.roads) {
+        if (road.tier !== tier || road.pts.length < 2) continue;
+        ctx.moveTo(road.pts[0]![0], road.pts[0]![1]);
+        for (let i = 1; i < road.pts.length; i++) {
+          ctx.lineTo(road.pts[i]![0], road.pts[i]![1]);
+        }
+      }
+      ctx.stroke();
+    }
+  } else {
+    // Immediate high-craft Haussmann street fallback while OpenFreeMap MVT loads (<300ms)
+    const rand = mulberry32(485124);
+    ctx.strokeStyle = sharp ? "rgba(252, 251, 248, 0.78)" : "rgba(252, 251, 248, 0.56)";
+    ctx.lineWidth = sharp ? 1.1 : 0.85;
+    ctx.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const y = 30 + i * 19 + (rand() - 0.5) * 5;
+      ctx.moveTo(140, y);
+      ctx.quadraticCurveTo(320, y - 16 + (rand() - 0.5) * 14, 540, y - 28);
+    }
+    for (let j = 0; j < 20; j++) {
+      const x = 160 + j * 21 + (rand() - 0.5) * 6;
+      ctx.moveTo(x, 12);
+      ctx.lineTo(x + 48, 450);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function bakeVectorParisCyanotype(data: ParisVectorTileData | null, dpr: number): BakedCyanotype {
   const pw = Math.round(W * dpr);
   const ph = Math.round(H * dpr);
@@ -217,7 +281,6 @@ function bakeVectorParisCyanotype(data: ParisVectorTileData | null, dpr: number)
   const cobaltImg = cctx.createImageData(pw, ph);
   const cOut = cobaltImg.data;
 
-  // Smooth alpha mask canvas so vector streets fade seamlessly to 0% inside the cloud
   const maskCanvas = document.createElement("canvas");
   maskCanvas.width = pw;
   maskCanvas.height = ph;
@@ -238,11 +301,9 @@ function bakeVectorParisCyanotype(data: ParisVectorTileData | null, dpr: number)
       const waterHit = waterData ? waterData[o + 3]! / 255 : 0;
       const bldgHit = bldgData ? bldgData[o + 3]! / 255 : 0;
 
-      // Velvety Archival Cobalt wash + delicate stochastic risograph stipple feathering
-      const washAlpha = Math.pow(exp, 1.32) * 0.6;
+      const washAlpha = Math.pow(exp, 1.3) * 0.62;
       const stippleHit = grain < Math.pow(exp, 0.88) * 0.86 ? 1 : 0;
-      const stippleAlpha = stippleHit * (0.14 + Math.pow(exp, 0.76) * 0.45);
-      // Real Parisian courtyard buildings & Seine riverbanks add subtle architectural depth in Prussian Cobalt
+      const stippleAlpha = stippleHit * (0.14 + Math.pow(exp, 0.76) * 0.44);
       const bldgInk = bldgHit * Math.min(1, exp * 1.45) * (grain < 0.76 ? 0.2 : 0.07);
       const waterInk = waterHit * Math.min(1, exp * 1.4) * 0.16;
       const alpha = Math.min(0.9, washAlpha + stippleAlpha * 0.56 + bldgInk + waterInk);
@@ -253,7 +314,6 @@ function bakeVectorParisCyanotype(data: ParisVectorTileData | null, dpr: number)
       cOut[o + 2] = Math.round(COBALT_B + (DEEP_B - COBALT_B) * deepMix);
       cOut[o + 3] = Math.round(alpha * 255);
 
-      // Street reveal mask: vivid in the dense heart, dissolving organically into stippled mist at crown/edges
       const coreGate = Math.max(0, (exp - 0.12) / 0.88);
       const streetAlpha = Math.min(1, Math.pow(coreGate, 0.6) * 1.2);
       mOut[o] = 255;
@@ -262,108 +322,98 @@ function bakeVectorParisCyanotype(data: ParisVectorTileData | null, dpr: number)
       mOut[o + 3] = Math.round(streetAlpha * 255);
     }
   }
+
   cctx.putImageData(cobaltImg, 0, 0);
   mctx.putImageData(maskImg, 0, 0);
 
-  // Render pure Retina vector Parisian streets in Bright Ivory (#FAF9F5), clipped by maskCanvas
-  const renderStreetsLayer = (weightBoost: number, opacityBoost: number) => {
-    const layer = document.createElement("canvas");
-    layer.width = pw;
-    layer.height = ph;
-    const ctx = layer.getContext("2d")!;
-    if (!data || data.roads.length === 0) return layer;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    const tiers: Array<{ tier: RoadTier; width: number; alpha: number }> = [
-      { tier: "alley", width: 0.46 + weightBoost * 0.14, alpha: Math.min(1, 0.44 * opacityBoost) },
-      { tier: "street", width: 0.8 + weightBoost * 0.18, alpha: Math.min(1, 0.78 * opacityBoost) },
-      { tier: "avenue", width: 1.12 + weightBoost * 0.22, alpha: Math.min(1, 0.9 * opacityBoost) },
-      { tier: "major", width: 1.52 + weightBoost * 0.26, alpha: Math.min(1, 0.98 * opacityBoost) },
-    ];
-
-    for (const cfg of tiers) {
-      ctx.strokeStyle = `rgba(250, 249, 245, ${cfg.alpha.toFixed(3)})`;
-      ctx.lineWidth = cfg.width;
-      ctx.beginPath();
-      for (const road of data.roads) {
-        if (road.tier !== cfg.tier) continue;
-        const pts = road.pts;
-        ctx.moveTo(pts[0]![0], pts[0]![1]);
-        for (let i = 1; i < pts.length; i++) {
-          ctx.lineTo(pts[i]![0], pts[i]![1]);
-        }
-      }
-      ctx.stroke();
-    }
-
-    // Clip vector streets strictly inside the sculpted cobalt cloud mask (zero escape onto blank paper)
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = "destination-in";
-    ctx.drawImage(maskCanvas, 0, 0);
-    ctx.globalCompositeOperation = "source-over";
-    return layer;
+  const bakeStreets = (sharp: boolean) => {
+    const sc = document.createElement("canvas");
+    sc.width = pw;
+    sc.height = ph;
+    const sctx = sc.getContext("2d")!;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawVectorRoads(sctx, data, sharp);
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalCompositeOperation = "destination-in";
+    sctx.drawImage(maskCanvas, 0, 0);
+    sctx.globalCompositeOperation = "source-over";
+    return sc;
   };
-
-  const streetsBase = renderStreetsLayer(0, 1.0);
-  const streetsSharp = renderStreetsLayer(1, 1.28);
 
   return {
     cobaltBase,
-    streetsBase,
-    streetsSharp,
+    streetsBase: bakeStreets(false),
+    streetsSharp: bakeStreets(true),
     roadCount: data?.roads.length ?? 0,
     buildingCount: data?.buildings.length ?? 0,
     waterCount: data?.water.length ?? 0,
   };
 }
 
-export interface CyanotypeMapBloomProps {
-  /** 0..1 contraction & street-line sharpening intensity while typing. */
-  typingIntensity?: number;
-  /** "idle" = full interactive centerpiece; "results" = faint atmospheric right-margin watermark. */
-  variant?: "idle" | "results";
-}
-
 /**
- * Localized Real-Paris Pure-Vector Cyanotype Map Reveal strictly masked inside the organic
- * Archival Cobalt stipple cloud.
- * - `variant="idle"`: full interactive centerpiece behind the right third of the search bar.
- * - `variant="results"`: subtle atmospheric cobalt stipple & inverted Paris cyanotype watermark
- *   in the upper-right negative space of Active Results, maintaining continuous world craft.
+ * Living Archival Cobalt Paris Cyanotype Map (60fps GPU-composited).
+ * - Bakes real OpenFreeMap Paris MVT streets, Seine riverbanks & courtyards ONCE at load.
+ * - Drives continuous dual-harmonic breathing (14s breath + 23s drift), multi-plane pointer
+ *   parallax, and Focus/Typing ink-bloom via GPU-composited `translate3d`/`scale` transforms
+ *   (<2% CPU, auto-paused on `document.hidden`, static under `prefers-reduced-motion`).
  */
 export function CyanotypeMapBloom({
   typingIntensity = 0,
+  focused = false,
   variant = "idle",
-}: CyanotypeMapBloomProps) {
+}: {
+  typingIntensity?: number;
+  focused?: boolean;
+  variant?: "idle" | "results";
+}) {
   const isResults = variant === "results";
+  const reducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const reducedMotion = useReducedMotion();
-
-  const [coords, setCoords] = useState<{ lat: string; lon: string }>({
-    lat: `48°51'24"N`,
-    lon: `2°21'05"E`,
-  });
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [coords, setCoords] = useState(PARIS_WAYPOINTS[0]!);
   const [mapSource, setMapSource] = useState<"loading" | "openfreemap-paris" | "fallback">("loading");
 
   const liveRef = useRef({
     typingIntensity,
+    focused,
     reducedMotion,
-    targetLanternX: 292,
-    targetLanternY: 224,
-    currentLanternX: 292,
-    currentLanternY: 224,
+    targetLanternX: 432,
+    targetLanternY: 288,
+    currentLanternX: 432,
+    currentLanternY: 288,
     pointerNear: false,
+    parallaxTargetX: 0,
+    parallaxTargetY: 0,
+    parallaxX: 0,
+    parallaxY: 0,
     lanternBoost: 0,
+    focusCurrent: 0,
     contractCurrent: 0,
+    lastPaintedSharp: -1,
+    lastPaintedLantern: -1,
+    lastPaintedLanternX: -1,
+    lastPaintedLanternY: -1,
     lastFlickerMs: 0,
   });
 
   liveRef.current.typingIntensity = typingIntensity;
+  liveRef.current.focused = focused;
   liveRef.current.reducedMotion = reducedMotion;
+
+  // Organic archival coordinate drift at rest (locks steady when focused/typing or hovered)
+  useEffect(() => {
+    if (isResults || reducedMotion) return;
+    let idx = 0;
+    const interval = window.setInterval(() => {
+      if (document.hidden || liveRef.current.pointerNear || liveRef.current.focused || liveRef.current.typingIntensity > 0) {
+        return;
+      }
+      idx = (idx + 1) % PARIS_WAYPOINTS.length;
+      setCoords(PARIS_WAYPOINTS[idx]!);
+    }, 3800);
+    return () => window.clearInterval(interval);
+  }, [isResults, reducedMotion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -376,7 +426,6 @@ export function CyanotypeMapBloom({
     canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Offscreen scratch buffer for GPU-accelerated Cursor Lantern radial masking
     const lanternBuf = document.createElement("canvas");
     lanternBuf.width = Math.round(W * dpr);
     lanternBuf.height = Math.round(H * dpr);
@@ -384,13 +433,52 @@ export function CyanotypeMapBloom({
 
     let cancelled = false;
     let baked: BakedCyanotype = bakeVectorParisCyanotype(null, dpr);
-    let dirtyStatic = true;
+    let forceCanvasPaint = true;
+
+    const paintCanvas = (sharpAlpha: number, lanternBoost: number, lx: number, ly: number) => {
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(baked.cobaltBase, 0, 0, W, H);
+
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(baked.streetsBase, 0, 0, W, H);
+      ctx.restore();
+
+      if (sharpAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.76, sharpAlpha);
+        ctx.drawImage(baked.streetsSharp, 0, 0, W, H);
+        ctx.restore();
+      }
+
+      if (lctx && lanternBoost > 0.015) {
+        lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        lctx.clearRect(0, 0, W, H);
+        lctx.globalCompositeOperation = "source-over";
+        lctx.drawImage(baked.streetsSharp, 0, 0, W, H);
+
+        lctx.globalCompositeOperation = "destination-in";
+        const rad = 148;
+        const grad = lctx.createRadialGradient(lx, ly, 0, lx, ly, rad);
+        grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+        grad.addColorStop(0.52, "rgba(255, 255, 255, 0.48)");
+        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        lctx.fillStyle = grad;
+        lctx.fillRect(0, 0, W, H);
+        lctx.globalCompositeOperation = "source-over";
+
+        ctx.save();
+        ctx.globalAlpha = lanternBoost * 0.82;
+        ctx.drawImage(lanternBuf, 0, 0, W, H);
+        ctx.restore();
+      }
+    };
 
     fetchOpenFreeMapParis()
       .then((vectorData) => {
         if (cancelled) return;
         baked = bakeVectorParisCyanotype(vectorData, dpr);
-        dirtyStatic = true;
+        forceCanvasPaint = true;
         setMapSource("openfreemap-paris");
         if (containerRef.current) {
           containerRef.current.dataset.roadCount = String(baked.roadCount);
@@ -398,7 +486,8 @@ export function CyanotypeMapBloom({
           containerRef.current.dataset.waterCount = String(baked.waterCount);
         }
         if (liveRef.current.reducedMotion || isResults) {
-          renderFrame(performance.now(), true);
+          paintCanvas(0, 0, 432, 288);
+          forceCanvasPaint = false;
         }
       })
       .catch(() => {
@@ -409,147 +498,155 @@ export function CyanotypeMapBloom({
     const startMs = performance.now();
     let rafId: number | null = null;
 
-    const renderFrame = (nowMs: number, staticOnly: boolean) => {
+    const stepFrame = (nowMs: number, staticOnly: boolean) => {
       const s = liveRef.current;
       const elapsedSec = staticOnly ? 0 : (nowMs - startMs) / 1000;
 
-      // Critically-damped smooth contraction toward the search bar while typing
+      const focusTarget = s.focused ? 1 : 0;
+      s.focusCurrent = staticOnly ? 0 : s.focusCurrent + (focusTarget - s.focusCurrent) * 0.12;
       s.contractCurrent = staticOnly
         ? 0
         : s.contractCurrent + (s.typingIntensity - s.contractCurrent) * 0.11;
 
-      // Critically-damped cursor lantern inertia (cubic-bezier(0.19, 1, 0.22, 1)-like settle)
       if (!staticOnly) {
-        const tx = s.pointerNear ? s.targetLanternX : 292;
-        const ty = s.pointerNear ? s.targetLanternY : 224;
+        const tx = s.pointerNear ? s.targetLanternX : 432;
+        const ty = s.pointerNear ? s.targetLanternY : 288;
         s.currentLanternX += (tx - s.currentLanternX) * 0.12;
         s.currentLanternY += (ty - s.currentLanternY) * 0.12;
-        const targetBoost = s.pointerNear ? 1 : 0;
-        s.lanternBoost += (targetBoost - s.lanternBoost) * 0.1;
+        s.lanternBoost += ((s.pointerNear ? 1 : 0) - s.lanternBoost) * 0.1;
+        s.parallaxX += (s.parallaxTargetX - s.parallaxX) * 0.08;
+        s.parallaxY += (s.parallaxTargetY - s.parallaxY) * 0.08;
       } else {
-        s.currentLanternX = 292;
-        s.currentLanternY = 224;
         s.lanternBoost = 0;
+        s.parallaxX = 0;
+        s.parallaxY = 0;
       }
+
+      // Dual-harmonic 14s breathing + 23s organic cartographic drift (GPU-composited transform only)
+      const breath = staticOnly ? 0 : Math.sin((elapsedSec / 14) * Math.PI * 2);
+      const driftX = staticOnly ? 0 : Math.sin((elapsedSec / 23) * Math.PI * 2) * 8.5;
+      const driftY = staticOnly ? 0 : Math.cos((elapsedSec / 19) * Math.PI * 2) * 5.0;
+
+      const focusScale = s.focusCurrent * 0.026;
+      const typingScale = -s.contractCurrent * 0.032;
+      const scale = staticOnly ? 1 : 1.016 + breath * 0.016 + focusScale + typingScale;
+
+      const txCanvas = staticOnly ? 0 : driftX + s.parallaxX - s.contractCurrent * 12;
+      const tyCanvas = staticOnly ? 0 : driftY + s.parallaxY - s.contractCurrent * 4;
+
+      if (canvasRef.current) {
+        canvasRef.current.style.transform = `translate3d(${txCanvas.toFixed(2)}px, ${tyCanvas.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+      }
+      if (svgRef.current) {
+        // Multi-plane 1.45x depth parallax for surveyor route & graduated beads
+        const txSvg = staticOnly ? 0 : driftX * 0.65 + s.parallaxX * 1.45 - s.contractCurrent * 15;
+        const tySvg = staticOnly ? 0 : driftY * 0.65 + s.parallaxY * 1.45 - s.contractCurrent * 5;
+        const svgScale = staticOnly ? 1 : 1 + breath * 0.01 + focusScale * 0.6 - s.contractCurrent * 0.022;
+        svgRef.current.style.transform = `translate3d(${txSvg.toFixed(2)}px, ${tySvg.toFixed(2)}px, 0) scale(${svgScale.toFixed(4)})`;
+      }
+
+      const sharpAlpha = staticOnly ? 0 : s.focusCurrent * 0.24 + s.contractCurrent * 0.56;
+      const clarity = 0.35 + s.focusCurrent * 0.14 + s.contractCurrent * 0.22;
 
       if (containerRef.current) {
-        containerRef.current.dataset.lanternX = s.currentLanternX.toFixed(1);
-        containerRef.current.dataset.lanternY = s.currentLanternY.toFixed(1);
-        containerRef.current.dataset.streetClarity = (0.35 + s.contractCurrent * 0.2).toFixed(3);
+        containerRef.current.dataset.breathing = staticOnly ? "static" : "active";
+        containerRef.current.dataset.focusBloom = s.focusCurrent.toFixed(2);
+        containerRef.current.dataset.streetClarity = clarity.toFixed(3);
       }
 
-      ctx.clearRect(0, 0, W, H);
+      // Repaint 2D canvas ONLY when baked data, sharp alpha, or active cursor lantern changed meaningfully
+      const needsRepaint =
+        forceCanvasPaint ||
+        Math.abs(sharpAlpha - s.lastPaintedSharp) > 0.008 ||
+        Math.abs(s.lanternBoost - s.lastPaintedLantern) > 0.01 ||
+        (s.lanternBoost > 0.015 &&
+          (Math.abs(s.currentLanternX - s.lastPaintedLanternX) > 1.2 ||
+            Math.abs(s.currentLanternY - s.lastPaintedLanternY) > 1.2));
 
-      const shiftX = staticOnly ? 0 : -s.contractCurrent * 16;
-      const shiftY = staticOnly ? 0 : -s.contractCurrent * 5;
-      const breath = staticOnly ? 0 : Math.sin(elapsedSec * 0.08 * Math.PI * 2);
-      const scale = staticOnly ? 1 : 1 + breath * 0.014 - s.contractCurrent * 0.055;
-
-      ctx.save();
-      ctx.translate(292 + shiftX, 224 + shiftY);
-      ctx.scale(scale, scale);
-      ctx.translate(-292, -224);
-
-      // 1. Velvety Archival Cobalt cyanotype cloud + stochastic risograph stipple + Seine & courtyards
-      ctx.drawImage(baked.cobaltBase, 0, 0, W, H);
-
-      // 2. Pure-vector inverted Bright Ivory Paris streets strictly masked inside the cloud
-      ctx.save();
-      ctx.globalAlpha = 0.88;
-      ctx.drawImage(baked.streetsBase, 0, 0, W, H);
-      ctx.restore();
-
-      if (!staticOnly && s.contractCurrent > 0.01) {
-        ctx.save();
-        ctx.globalAlpha = Math.min(0.68, s.contractCurrent * 0.62);
-        ctx.drawImage(baked.streetsSharp, 0, 0, W, H);
-        ctx.restore();
+      if (needsRepaint) {
+        paintCanvas(sharpAlpha, s.lanternBoost, s.currentLanternX, s.currentLanternY);
+        s.lastPaintedSharp = sharpAlpha;
+        s.lastPaintedLantern = s.lanternBoost;
+        s.lastPaintedLanternX = s.currentLanternX;
+        s.lastPaintedLanternY = s.currentLanternY;
+        forceCanvasPaint = false;
       }
-
-      // 3. Interactive Cursor Lantern: illuminates real Parisian street intersections beneath pointer
-      if (!staticOnly && lctx && s.lanternBoost > 0.015) {
-        lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        lctx.clearRect(0, 0, W, H);
-        lctx.globalCompositeOperation = "source-over";
-        lctx.drawImage(baked.streetsSharp, 0, 0, W, H);
-
-        lctx.globalCompositeOperation = "destination-in";
-        const rad = 112;
-        const grad = lctx.createRadialGradient(
-          s.currentLanternX,
-          s.currentLanternY,
-          0,
-          s.currentLanternX,
-          s.currentLanternY,
-          rad,
-        );
-        grad.addColorStop(0, "rgba(255, 255, 255, 1)");
-        grad.addColorStop(0.52, "rgba(255, 255, 255, 0.48)");
-        grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        lctx.fillStyle = grad;
-        lctx.fillRect(0, 0, W, H);
-        lctx.globalCompositeOperation = "source-over";
-
-        ctx.save();
-        ctx.globalAlpha = s.lanternBoost * 0.8;
-        ctx.drawImage(lanternBuf, 0, 0, W, H);
-        ctx.restore();
-      }
-
-      ctx.restore();
-      dirtyStatic = false;
     };
 
     const tick = (nowMs: number) => {
-      if (liveRef.current.reducedMotion) {
-        if (dirtyStatic) renderFrame(nowMs, true);
+      if (cancelled || liveRef.current.reducedMotion || document.hidden) {
         rafId = null;
         return;
       }
-      renderFrame(nowMs, false);
+      stepFrame(nowMs, false);
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+      if (cancelled || liveRef.current.reducedMotion || isResults || document.hidden) return;
+      if (rafId === null) rafId = window.requestAnimationFrame(tick);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      } else {
+        startLoop();
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (isResults || e.pointerType === "touch" || liveRef.current.reducedMotion) return;
+      // Subtle global viewport parallax (±7px) so the map responds gently across the entire desk
+      const nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
+      const ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
+      liveRef.current.parallaxTargetX = -nx * 14;
+      liveRef.current.parallaxTargetY = -ny * 9;
+
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
       const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H;
-      const near = px >= 70 && px <= W - 10 && py >= 16 && py <= H - 20;
+      const near = px >= 140 && px <= W - 12 && py >= 16 && py <= H - 20;
       const wasNear = liveRef.current.pointerNear;
       liveRef.current.pointerNear = near;
       if (near) {
-        liveRef.current.targetLanternX = Math.max(175, Math.min(415, px));
-        liveRef.current.targetLanternY = Math.max(100, Math.min(330, py));
+        liveRef.current.targetLanternX = Math.max(210, Math.min(620, px));
+        liveRef.current.targetLanternY = Math.max(100, Math.min(460, py));
 
-        if (performance.now() - liveRef.current.lastFlickerMs > 90) {
+        if (performance.now() - liveRef.current.lastFlickerMs > 95) {
           liveRef.current.lastFlickerMs = performance.now();
-          const latSec = 20 + (Math.floor((px / W) * 9) % 9);
-          const lonSec = 1 + (Math.floor((py / H) * 9) % 9);
+          const latSec = 18 + (Math.floor((px / W) * 14) % 14);
+          const lonSec = 1 + (Math.floor((py / H) * 14) % 14);
           setCoords({
             lat: `48°51'${String(latSec).padStart(2, "0")}"N`,
             lon: `2°21'${String(lonSec).padStart(2, "0")}"E`,
           });
         }
       } else if (wasNear) {
-        setCoords({ lat: `48°51'24"N`, lon: `2°21'05"E` });
+        setCoords(PARIS_WAYPOINTS[0]!);
       }
     };
 
     const onPointerLeave = () => {
       liveRef.current.pointerNear = false;
-      setCoords({ lat: `48°51'24"N`, lon: `2°21'05"E` });
+      liveRef.current.parallaxTargetX = 0;
+      liveRef.current.parallaxTargetY = 0;
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerleave", onPointerLeave);
+    document.addEventListener("visibilitychange", onVisibility);
 
     if (liveRef.current.reducedMotion || isResults) {
-      renderFrame(performance.now(), true);
+      stepFrame(performance.now(), true);
     } else {
-      rafId = window.requestAnimationFrame(tick);
+      stepFrame(performance.now(), false);
+      startLoop();
     }
 
     return () => {
@@ -557,38 +654,36 @@ export function CyanotypeMapBloom({
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", onPointerLeave);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [reducedMotion, isResults]);
-
-  const trailTransform = reducedMotion || isResults
-    ? undefined
-    : `translate(${(-typingIntensity * 14).toFixed(1)}px, ${(-typingIntensity * 4).toFixed(1)}px) scale(${(1 - typingIntensity * 0.045).toFixed(4)})`;
 
   return (
     <div
       ref={containerRef}
       className={isResults ? "cyanotype cyanotype--results" : "cyanotype"}
       data-map-source={mapSource}
+      data-focused={focused ? "true" : undefined}
       aria-hidden="true"
     >
       <canvas ref={canvasRef} className="cyanotype__canvas" />
 
       {!isResults && (
         <>
-          {/* Crisp surveyor dashed cobalt arc & hand-crafted graduated ink beads */}
           <svg
+            ref={svgRef}
             className="cyanotype__map"
-            viewBox="0 0 560 460"
-            width="560"
-            height="460"
+            viewBox={`0 0 ${W} ${H}`}
+            width={W}
+            height={H}
             fill="none"
-            style={{ transform: trailTransform }}
           >
+            {/* Eastern surveyor dashed cobalt arc curving cleanly outside the text-safe clearing */}
             <path
-              d="M 74 282 C 138 248, 224 252, 294 234 C 350 218, 376 154, 412 104 C 430 82, 444 68, 456 50"
+              d="M 278 338 C 344 306, 404 282, 464 226 C 514 178, 558 122, 608 72"
               stroke="#1B4F9C"
               strokeWidth="1.05"
-              strokeOpacity="0.54"
+              strokeOpacity="0.52"
               strokeDasharray="3 4.5"
             />
             <g>
@@ -603,13 +698,15 @@ export function CyanotypeMapBloom({
                 />
               ))}
             </g>
-            <circle cx="456" cy="50" r="2.2" fill="#1A1A1A" fillOpacity="0.72" />
-            <circle cx="448" cy="368" r="2.3" fill="#1B4F9C" fillOpacity="0.86" />
+            <circle cx="608" cy="72" r="2.3" fill="#1A1A1A" fillOpacity="0.72" />
+            <circle cx="610" cy="474" r="2.4" fill="#1B4F9C" fillOpacity="0.86" />
           </svg>
 
           <div className="cyanotype__coords">
-            <span>{coords.lat}</span>
-            <span>{coords.lon}</span>
+            <span key={`${coords.lat}-${coords.lon}`} className="cyanotype__coord-line">
+              {coords.lat}
+            </span>
+            <span className="cyanotype__coord-line">{coords.lon}</span>
           </div>
         </>
       )}

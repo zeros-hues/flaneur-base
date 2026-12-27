@@ -15,7 +15,7 @@ export function OwnerLogout() {
     finally { setBusy(false); }
   }
   return <section className="settings-section">
-    <h2 className="sheet-label">sign out</h2>
+    <h2 className="sheet-label">SESSION SIGN OUT</h2>
     <button type="button" className="textlink" disabled={busy} onClick={() => void logout(false)}>this device</button>
     <button type="button" className="textlink" disabled={busy} onClick={() => void logout(true)}>all devices</button>
     {failed && <p className="quiet small" role="alert">Couldn’t sign out. Please try again.</p>}

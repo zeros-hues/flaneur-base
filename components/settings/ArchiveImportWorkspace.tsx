@@ -1,12 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { HankoSeal } from "@/components/query/ArchivalStamps";
 import { playHankoThud, playSlipLockClick } from "@/lib/audio/hanko";
 import type { ImportBatchSnapshot, ImportJobStage } from "@/lib/import/job-metadata";
-import type { ArchiveCounts, ImportPreviewSummary } from "@/lib/import/job-runner";
+import type { ArchiveCounts, HydrationQueueItem, ImportPreviewSummary } from "@/lib/import/job-runner";
+import {
+  personCompletenessSlipLabel,
+  type PersonCompletenessState,
+} from "@/lib/memory/completeness";
 
 type UploadFormat = "connections_csv" | "saved_posts_json" | "saved_items_csv";
+type QueueFilterState = "all" | PersonCompletenessState;
+
+const QUEUE_FILTERS: ReadonlyArray<{ key: QueueFilterState; label: string }> = [
+  { key: "all", label: "NEEDS CAPTURE" },
+  { key: "partial_posts_only", label: "POSTS ONLY" },
+  { key: "stub_oneliner", label: "HEADLINE ONLY" },
+  { key: "stub_identity_only", label: "NAME & LINK ONLY" },
+  { key: "full_profile", label: "FULL PROFILE" },
+];
 
 interface PendingUpload {
   subKind: UploadFormat;
@@ -67,11 +81,13 @@ export function ArchiveImportWorkspace({
   initialActiveJobs,
   initialHistory,
   initialCounts,
+  initialHydrationQueue = [],
   onActiveStateChange,
 }: {
   initialActiveJobs: ImportBatchSnapshot[];
   initialHistory: ImportBatchSnapshot[];
   initialCounts: ArchiveCounts;
+  initialHydrationQueue?: HydrationQueueItem[];
   onActiveStateChange?: (state: { running: boolean; interrupted: boolean }) => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -86,6 +102,9 @@ export function ArchiveImportWorkspace({
   const [activeJobs, setActiveJobs] = useState<ImportBatchSnapshot[]>(initialActiveJobs);
   const [history, setHistory] = useState<ImportBatchSnapshot[]>(initialHistory);
   const [counts, setCounts] = useState<ArchiveCounts>(initialCounts);
+  const [hydrationQueue, setHydrationQueue] = useState<HydrationQueueItem[]>(initialHydrationQueue);
+  const [queueFilter, setQueueFilter] = useState<QueueFilterState>("all");
+  const [queueLoading, setQueueLoading] = useState(false);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const [justCompletedJob, setJustCompletedJob] = useState<ImportBatchSnapshot | null>(null);
   const [stampPressed, setStampPressed] = useState(false);
@@ -108,9 +127,11 @@ export function ArchiveImportWorkspace({
     });
   }, [activeJobs, onActiveStateChange]);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (overrideQueueFilter?: QueueFilterState) => {
+    const activeFilter = overrideQueueFilter ?? queueFilter;
     try {
-      const response = await fetch("/api/import/jobs", {
+      const qs = activeFilter !== "all" ? `?queueState=${encodeURIComponent(activeFilter)}` : "";
+      const response = await fetch(`/api/import/jobs${qs}`, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -120,6 +141,7 @@ export function ArchiveImportWorkspace({
         activeJobs: ImportBatchSnapshot[];
         history: ImportBatchSnapshot[];
         counts: ArchiveCounts;
+        hydrationQueue?: HydrationQueueItem[];
       };
 
       // Detect newly completed job to play dry-ink confirmation stamp once
@@ -140,10 +162,25 @@ export function ArchiveImportWorkspace({
       setActiveJobs(data.activeJobs);
       setHistory(data.history);
       setCounts(data.counts);
+      if (Array.isArray(data.hydrationQueue)) {
+        setHydrationQueue(data.hydrationQueue);
+      }
     } catch {
       // Transient network hiccup; next poll will recover cleanly
     }
-  }, []);
+  }, [queueFilter]);
+
+  async function selectQueueFilter(next: QueueFilterState) {
+    if (next === queueFilter) return;
+    playSlipLockClick();
+    setQueueFilter(next);
+    setQueueLoading(true);
+    try {
+      await fetchStatus(next);
+    } finally {
+      setQueueLoading(false);
+    }
+  }
 
   // Poll cleanly only while a background job is active or waiting on a rate-limit timer
   useEffect(() => {
@@ -763,6 +800,120 @@ export function ArchiveImportWorkspace({
           )}
         </div>
       </section>
+
+      {/* 5.5 Profile Hydration Ledger (Honest Completeness Tracking & Ambient Capture Queue) */}
+      {counts.completeness && (
+        <section className="settings-cell" aria-label="Profile hydration ledger">
+          <h2 className="settings-cell__head">PROFILE HYDRATION LEDGER</h2>
+          <div className="settings-cell__body">
+            <p className="import-panel__note">
+              Tracks which people have full captured backgrounds versus imported one-liners or name-only links.
+              Open profiles at your own pace with Le Billet Ambient Enrichment enabled to hydrate them safely.
+            </p>
+
+            <div className="hydration-summary" role="group" aria-label="Profile completeness counts">
+              <div className="hydration-stat">
+                <span className="hydration-stat__label">FULL PROFILE</span>
+                <span className="hydration-stat__value">
+                  {formatShortNumber(counts.completeness.fullProfile)}
+                </span>
+              </div>
+              <div className="hydration-stat">
+                <span className="hydration-stat__label">POSTS ONLY</span>
+                <span className="hydration-stat__value">
+                  {formatShortNumber(counts.completeness.partialPostsOnly)}
+                </span>
+              </div>
+              <div className="hydration-stat">
+                <span className="hydration-stat__label">HEADLINE ONLY</span>
+                <span className="hydration-stat__value">
+                  {formatShortNumber(counts.completeness.stubOneliner)}
+                </span>
+              </div>
+              <div className="hydration-stat">
+                <span className="hydration-stat__label">NAME &amp; LINK ONLY</span>
+                <span className="hydration-stat__value">
+                  {formatShortNumber(counts.completeness.stubIdentityOnly)}
+                </span>
+              </div>
+            </div>
+
+            <div className="hydration-filters" role="tablist" aria-label="Filter people by completeness">
+              {QUEUE_FILTERS.map((item) => {
+                const active = queueFilter === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`hydration-filter${active ? " hydration-filter--active" : ""}`}
+                    onClick={() => void selectQueueFilter(item.key)}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {queueLoading ? (
+              <p className="import-panel__note" role="status">
+                Reading ledger...
+              </p>
+            ) : hydrationQueue.length === 0 ? (
+              <p className="import-panel__note">No people match this coverage filter.</p>
+            ) : (
+              <ul className="hydration-list">
+                {hydrationQueue.map((person) => {
+                  const slipLabel = personCompletenessSlipLabel(person.completenessState) ?? "FULL PROFILE";
+                  return (
+                    <li key={person.id} className="hydration-row">
+                      <div className="hydration-row__main">
+                        <Link href={person.href} className="hydration-row__name">
+                          {person.name}
+                        </Link>
+                        <p className="hydration-row__meta">
+                          <span>{person.attentionTier === "stamped" ? "STAMPED" : "DORMANT"}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{slipLabel}</span>
+                          {person.linkedArtifactCount > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {person.linkedArtifactCount}{" "}
+                                {person.linkedArtifactCount === 1 ? "SAVED POST" : "SAVED POSTS"}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                        {person.headline && (
+                          <p className="hydration-row__headline">{person.headline}</p>
+                        )}
+                      </div>
+
+                      <div className="hydration-row__actions">
+                        <Link href={person.href} className="archive-quiet-btn">
+                          DOSSIER
+                        </Link>
+                        {person.profileUrl && (
+                          <a
+                            href={person.profileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="settings-action-link"
+                          >
+                            OPEN PROFILE ↗
+                          </a>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 6. Completed & Historical Batch Ledger */}
       <section className="settings-cell" aria-label="Import ledger history">

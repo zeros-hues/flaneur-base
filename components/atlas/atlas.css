@@ -147,6 +147,18 @@
 .atlas-bridge--active {
   stroke-opacity: 0.72;
   stroke-width: 1.5;
+  animation: atlas-bridge-draw 420ms var(--ease-paper) both;
+}
+
+@keyframes atlas-bridge-draw {
+  from {
+    stroke-dashoffset: 24;
+    stroke-opacity: 0.16;
+  }
+  to {
+    stroke-dashoffset: 0;
+    stroke-opacity: 0.72;
+  }
 }
 
 .atlas-plinths {
@@ -259,6 +271,18 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  animation: atlas-dossier-settle 160ms var(--ease-paper) both;
+}
+
+@keyframes atlas-dossier-settle {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .atlas-dossier__head {
@@ -365,12 +389,33 @@
 .atlas-dossier__items {
   list-style: none;
   margin: 0;
-  padding: 6px 0 0;
+  padding: 6px 6px 0 0;
   border-top: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   max-height: 440px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(26, 26, 26, 0.22) transparent;
+}
+
+.atlas-dossier__items::-webkit-scrollbar {
+  width: 5px;
+}
+
+.atlas-dossier__items::-webkit-scrollbar-track {
+  background: transparent;
+  border-left: 1px solid rgba(26, 26, 26, 0.06);
+}
+
+.atlas-dossier__items::-webkit-scrollbar-thumb {
+  background: rgba(26, 26, 26, 0.20);
+  border-radius: 0;
+}
+
+.atlas-dossier__items::-webkit-scrollbar-thumb:hover {
+  background: rgba(27, 79, 156, 0.55);
 }
 
 .atlas-item {
@@ -407,10 +452,30 @@
   background: var(--linen);
 }
 
-.atlas-item__thumb .archival-thumb {
+.atlas-item__thumb .archival-thumb,
+.atlas-item__thumb .street-media {
   width: 56px;
   height: 42px;
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.atlas-item__thumb .street-media__initials {
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-bridge--active,
+  .atlas-dossier__inner {
+    animation: none;
+  }
+}
+
+[data-motion="reduce"] .atlas-bridge--active,
+[data-motion="reduce"] .atlas-dossier__inner {
+  animation: none;
 }
 
 .atlas-item__body {

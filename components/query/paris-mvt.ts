@@ -346,6 +346,256 @@ async function resolveTileTemplate(): Promise<string> {
 
 let cachedParisPromise: Promise<ParisVectorTileData> | null = null;
 
+const FULL_MAP_W = 1600;
+const FULL_MAP_H = 1000;
+// 3x2 Zoom-14 grid covering Arc de Triomphe (8296,5635) across Champs-Élysées, Louvre, Île de la Cité & Marais (8298,5636)
+const FULL_PARIS_TILES = [
+  { col: 0, row: 0, x: 8296, y: 5635 },
+  { col: 1, row: 0, x: 8297, y: 5635 },
+  { col: 2, row: 0, x: 8298, y: 5635 },
+  { col: 0, row: 1, x: 8296, y: 5636 },
+  { col: 1, row: 1, x: 8297, y: 5636 },
+  { col: 2, row: 1, x: 8298, y: 5636 },
+] as const;
+
+type ProjectFn = (gx: number, gy: number, extent: number) => [number, number];
+type BoundsFn = (pts: Array<[number, number]>) => boolean;
+
+function projectFullTilePt(
+  col: number,
+  row: number,
+  gx: number,
+  gy: number,
+  extent: number,
+): [number, number] {
+  const tilePx = 620;
+  const centerTx = 1.48;
+  const centerTy = 0.96;
+  const dx = (col + gx / extent - centerTx) * tilePx;
+  const dy = (row + gy / extent - centerTy) * tilePx;
+  // Subtle -4deg architectural tilt for refined Parisian drafting cadence
+  const rad = (-4 * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return [FULL_MAP_W * 0.5 + dx * c - dy * s, FULL_MAP_H * 0.5 + dx * s + dy * c];
+}
+
+function isInFullCanvasBounds(pts: Array<[number, number]>): boolean {
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i]!;
+    if (x >= -48 && x <= FULL_MAP_W + 48 && y >= -48 && y <= FULL_MAP_H + 48) return true;
+  }
+  return false;
+}
+
+function decodeGeometryWith(
+  buf: Uint8Array,
+  start: number,
+  end: number,
+  extent: number,
+  project: ProjectFn,
+): Array<Array<[number, number]>> {
+  const r = new PbfReader(buf, start, end);
+  const lines: Array<Array<[number, number]>> = [];
+  let current: Array<[number, number]> | null = null;
+  let cx = 0;
+  let cy = 0;
+
+  while (r.pos < r.end) {
+    const cmdInt = r.readVarint32();
+    const cmd = cmdInt & 0x7;
+    const count = cmdInt >>> 3;
+
+    if (cmd === 1) {
+      for (let i = 0; i < count; i++) {
+        cx += unzigzag(r.readVarint32());
+        cy += unzigzag(r.readVarint32());
+        if (current && current.length >= 2) lines.push(current);
+        current = [project(cx, cy, extent)];
+      }
+    } else if (cmd === 2) {
+      if (!current) current = [];
+      for (let i = 0; i < count; i++) {
+        cx += unzigzag(r.readVarint32());
+        cy += unzigzag(r.readVarint32());
+        current.push(project(cx, cy, extent));
+      }
+    } else if (cmd === 7) {
+      if (current && current.length >= 2) {
+        lines.push(current);
+        current = null;
+      }
+    } else {
+      break;
+    }
+  }
+  if (current && current.length >= 2) lines.push(current);
+  return lines;
+}
+
+function decodeLayerWith(
+  buf: Uint8Array,
+  start: number,
+  end: number,
+  project: ProjectFn,
+  inBounds: BoundsFn,
+  out: ParisVectorTileData,
+) {
+  const r = new PbfReader(buf, start, end);
+  let name = "";
+  let extent = 4096;
+  const keys: string[] = [];
+  const values: string[] = [];
+  const features: Array<[number, number]> = [];
+
+  while (r.pos < r.end) {
+    const tag = r.readVarint32();
+    const field = tag >>> 3;
+    const wire = tag & 0x7;
+
+    if (field === 1 && wire === 2) {
+      name = r.readString(r.readVarint());
+    } else if (field === 2 && wire === 2) {
+      const len = r.readVarint();
+      features.push([r.pos, r.pos + len]);
+      r.pos += len;
+    } else if (field === 3 && wire === 2) {
+      keys.push(r.readString(r.readVarint()));
+    } else if (field === 4 && wire === 2) {
+      const len = r.readVarint();
+      values.push(parseValueString(buf, r.pos, r.pos + len));
+      r.pos += len;
+    } else if (field === 5 && wire === 0) {
+      extent = r.readVarint();
+    } else {
+      r.skip(wire);
+    }
+  }
+
+  if (name !== "transportation" && name !== "water" && name !== "building") return;
+  const classKeyIdx = keys.indexOf("class");
+
+  for (const [fStart, fEnd] of features) {
+    const fr = new PbfReader(buf, fStart, fEnd);
+    let geomType = 0;
+    let geomStart = 0;
+    let geomEnd = 0;
+    let classVal: string | undefined;
+
+    while (fr.pos < fr.end) {
+      const tag = fr.readVarint32();
+      const field = tag >>> 3;
+      const wire = tag & 0x7;
+      if (field === 2 && wire === 2) {
+        const len = fr.readVarint();
+        const tEnd = fr.pos + len;
+        if (classKeyIdx >= 0) {
+          while (fr.pos < tEnd) {
+            const k = fr.readVarint32();
+            const v = fr.readVarint32();
+            if (k === classKeyIdx) classVal = values[v];
+          }
+        } else {
+          fr.pos = tEnd;
+        }
+      } else if (field === 3 && wire === 0) {
+        geomType = fr.readVarint32();
+      } else if (field === 4 && wire === 2) {
+        const len = fr.readVarint();
+        geomStart = fr.pos;
+        geomEnd = fr.pos + len;
+        fr.pos = geomEnd;
+      } else {
+        fr.skip(wire);
+      }
+    }
+
+    if (geomEnd <= geomStart) continue;
+
+    if (name === "transportation" && geomType === 2) {
+      const tier = classifyRoadClass(classVal);
+      if (!tier) continue;
+      const lines = decodeGeometryWith(buf, geomStart, geomEnd, extent, project);
+      for (const pts of lines) {
+        if (pts.length >= 2 && inBounds(pts)) out.roads.push({ tier, pts });
+      }
+    } else if (name === "water" && geomType === 3) {
+      const rings = decodeGeometryWith(buf, geomStart, geomEnd, extent, project);
+      for (const pts of rings) {
+        if (pts.length >= 3 && inBounds(pts)) out.water.push(pts);
+      }
+    } else if (name === "building" && geomType === 3) {
+      const rings = decodeGeometryWith(buf, geomStart, geomEnd, extent, project);
+      for (const pts of rings) {
+        if (pts.length >= 3 && inBounds(pts)) out.buildings.push(pts);
+      }
+    }
+  }
+}
+
+function decodeTilePbfWith(
+  bytes: Uint8Array,
+  project: ProjectFn,
+  inBounds: BoundsFn,
+  out: ParisVectorTileData,
+) {
+  const r = new PbfReader(bytes);
+  while (r.pos < r.end) {
+    const tag = r.readVarint32();
+    const field = tag >>> 3;
+    const wire = tag & 0x7;
+    if (field === 3 && wire === 2) {
+      const len = r.readVarint();
+      decodeLayerWith(bytes, r.pos, r.pos + len, project, inBounds, out);
+      r.pos += len;
+    } else {
+      r.skip(wire);
+    }
+  }
+}
+
+let cachedFullParisPromise: Promise<ParisVectorTileData> | null = null;
+
+/**
+ * Fetches a full-viewport 3x2 zoom-14 Paris MVT block projected into 1600x1000 space
+ * (covering Arc de Triomphe's radial star in upper-left across Champs-Élysées, Louvre,
+ * Seine, Saint-Germain & Marais) for edge-to-edge architectural engraving on The Street.
+ */
+export function fetchFullViewportParis(): Promise<ParisVectorTileData> {
+  if (cachedFullParisPromise) return cachedFullParisPromise;
+  cachedFullParisPromise = (async () => {
+    const template = await resolveTileTemplate();
+    const out: ParisVectorTileData = { roads: [], water: [], buildings: [] };
+
+    const results = await Promise.all(
+      FULL_PARIS_TILES.map(async (tile) => {
+        const url = template
+          .replace("{z}", String(PARIS_Z))
+          .replace("{x}", String(tile.x))
+          .replace("{y}", String(tile.y));
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`OpenFreeMap tile ${res.status}: ${url}`);
+        const bytes = await maybeGunzip(await res.arrayBuffer());
+        return { tile, bytes };
+      }),
+    );
+
+    for (const { tile, bytes } of results) {
+      decodeTilePbfWith(
+        bytes,
+        (gx, gy, ext) => projectFullTilePt(tile.col, tile.row, gx, gy, ext),
+        isInFullCanvasBounds,
+        out,
+      );
+    }
+    return out;
+  })().catch((err) => {
+    cachedFullParisPromise = null;
+    throw err;
+  });
+  return cachedFullParisPromise;
+}
+
 export function fetchOpenFreeMapParis(): Promise<ParisVectorTileData> {
   if (cachedParisPromise) return cachedParisPromise;
   cachedParisPromise = (async () => {

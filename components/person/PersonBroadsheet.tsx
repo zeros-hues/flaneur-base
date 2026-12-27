@@ -167,6 +167,7 @@ export function PersonBroadsheet({
       if (Date.now() < manualLockUntilRef.current) return;
       const threshold = Math.round(window.innerHeight * 0.36);
       const nearBottom =
+        window.scrollY > 40 &&
         window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
 
       let chosen: PersonSectionKey = orderedKeys[0] ?? "dossier";
@@ -302,6 +303,14 @@ export function PersonBroadsheet({
                     <span>{model.location.toUpperCase()}</span>
                   </>
                 )}
+                {model.completenessLabel && (
+                  <>
+                    <span className="person-broadsheet__dot" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="person-broadsheet__coverage-tag">{model.completenessLabel}</span>
+                  </>
+                )}
               </p>
               {profileUrl && (
                 <a
@@ -314,6 +323,22 @@ export function PersonBroadsheet({
                 </a>
               )}
             </div>
+
+            {model.completenessNote && (
+              <div className="person-coverage-note" role="note" aria-label="Profile data coverage">
+                <p className="person-coverage-note__text">{model.completenessNote}</p>
+                {profileUrl && (
+                  <a
+                    href={profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="person-coverage-note__link"
+                  >
+                    OPEN ON LINKEDIN ↗
+                  </a>
+                )}
+              </div>
+            )}
           </header>
 
           {/* Full-Bleed Unpadded Monochrome Portrait ("Dither the World. Never the Face.") */}

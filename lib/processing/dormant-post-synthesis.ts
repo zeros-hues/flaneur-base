@@ -261,8 +261,8 @@ export async function runDormantPostSynthesisBatch(
     join public.object_ref r on r.id = a.id
       and r.kind = 'artifact'
       and r.archived_at is null
-      and r.attention_tier = 'dormant'
     where a.body_text is not null
+      and a.type in ('social_post', 'article')
       and length(trim(a.body_text)) >= 20
       and (${sinceDate}::timestamptz is null or a.captured_at >= ${sinceDate}::timestamptz)
       and not exists (select 1 from public.object_alias al where al.former_object_id = a.id)

@@ -1,5 +1,6 @@
 import "server-only";
 import { sql } from "@/lib/db";
+import { generateJsonObjectWithGemini } from "@/lib/enrich/gemini";
 import { generateJsonObject } from "@/lib/enrich/groq";
 import { buildFallbackResurfacePlan, parsePlan } from "../retrieval/planner";
 import { postgresRetrievalReader } from "../retrieval/postgres-reader";
@@ -22,12 +23,21 @@ export async function runMemoryQuery(question: string) {
   const block = await memoryQuery(question, new Date().toISOString(), {
     planner: {
       async plan(instructions, input) {
+        // 1. Primary: Groq (openai/gpt-oss-120b)
         try {
           const reply = await generateJsonObject(instructions, input);
           const check = parsePlan(reply, question);
           if (check.state !== "invalid") return reply;
         } catch {
-          // Fall back cleanly to deterministic local resurface plan when Groq is unavailable.
+          // Fall through cleanly to Gemini planner when Groq is rate-limited or unavailable.
+        }
+        // 2. Automatic resilient LLM fallback: Gemini (gemini-3.5-flash-lite)
+        try {
+          const reply = await generateJsonObjectWithGemini(instructions, input);
+          const check = parsePlan(reply, question);
+          if (check.state !== "invalid") return reply;
+        } catch {
+          // Fall through cleanly to deterministic local resurface plan when both LLM providers are unavailable.
         }
         return JSON.stringify(buildFallbackResurfacePlan(question));
       },
@@ -61,6 +71,7 @@ export async function runMemoryQuery(question: string) {
             subtitle,
             sourceUrl: hit.sourceUrl,
             href: hit.kind === "person" ? `/person/${hit.id}` : `/artifact/${hit.id}`,
+            ...(hit.completenessState ? { completenessState: hit.completenessState } : {}),
           };
         })
         .filter((item) => item.label.length > 0);

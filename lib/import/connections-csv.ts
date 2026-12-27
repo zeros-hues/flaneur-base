@@ -393,11 +393,33 @@ export async function importConnectionsCsv(
 
           if (existingPersonId) {
             if (item.headline) {
-              await tx`
+              const updatedRows = await tx<{ id: string }[]>`
                 update public.person
                 set headline = coalesce(headline, ${item.headline})
                 where id = ${existingPersonId} and headline is null
+                returning id
               `;
+              if (updatedRows.length > 0 && (item.company || item.position)) {
+                const existingRoles = await tx<{ id: string }[]>`
+                  select id from public.role where person_id = ${existingPersonId} limit 1
+                `;
+                if (existingRoles.length === 0) {
+                  const orgId = item.company ? await ensureDormantOrganisation(tx, item.company) : null;
+                  await tx`
+                    insert into public.role (
+                      id, person_id, organisation_id, title, is_current, is_primary, sort_index
+                    ) values (
+                      ${randomUUID()},
+                      ${existingPersonId},
+                      ${orgId},
+                      ${item.position ?? "Member"},
+                      true,
+                      true,
+                      0
+                    )
+                  `;
+                }
+              }
             }
             chunkSkipped++;
             continue;

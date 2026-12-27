@@ -7,6 +7,8 @@ export interface MemoryItem{
   id:string;
   kind:"person"|"artifact"|"encounter";
   label:string;
+  author?:string|null;
+  publishedAt?:string|null;
   uncertain:boolean;
   evidence:Evidence[];
   retrievalReason?: import("../retrieval/semantic-types").RetrievalReason;
@@ -20,7 +22,7 @@ export interface MemoryBlock{
 }
 export interface MemoryDependencies{
   planner:PlannerProvider;reader:RetrievalReader;
-  labels(ids:string[]):Promise<{id:string;kind:MemoryItem["kind"];label:string}[]>;
+  labels(ids:string[]):Promise<{id:string;kind:MemoryItem["kind"];label:string;author?:string|null;publishedAt?:string|null}[]>;
 }
 /** Evidence result composition. No generated assertions or substituted legacy answer. */
 function excerptStart(text:string,terms:string[]){

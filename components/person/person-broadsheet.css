@@ -256,11 +256,18 @@
   background: var(--linen);
 }
 
-.person-portrait__frame .archival-thumb {
+.person-portrait__frame .archival-thumb,
+.person-portrait__frame .street-media {
   width: 100%;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  display: block;
+  height: 176px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.person-portrait__frame .street-media__initials {
+  font-size: 36px;
+  letter-spacing: 0.08em;
 }
 
 .person-portrait__caption {
@@ -337,6 +344,42 @@
   font-size: 17px;
   line-height: 1.58;
   color: var(--ink);
+}
+
+.person-broadsheet__coverage-tag {
+  color: var(--margin-text);
+}
+
+.person-coverage-note {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--surface-dossier);
+  border: 1px solid var(--hairline);
+  border-left: 2px solid var(--hairline-strong);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.person-coverage-note__text {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-quiet);
+  flex: 1 1 260px;
+}
+
+.person-coverage-note__link {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-blue);
 }
 
 .person-synthesis__edge {

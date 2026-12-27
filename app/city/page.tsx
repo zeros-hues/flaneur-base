@@ -4,7 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { loadNetwork } from "@/lib/city/network";
 import "@/components/sheet/sheet.css";
 
-export const metadata: Metadata = { title: "the city — flaneur" };
+export const metadata: Metadata = { title: "The City · Flaneur" };
 export const dynamic = "force-dynamic";
 
 export default async function CityPage() {

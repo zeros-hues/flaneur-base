@@ -21,11 +21,11 @@ export interface PlannerProvider { plan(instructions: string, input: string): Pr
 export const PLANNER_INSTRUCTIONS = `Plan a personal-memory query as recall, resurface, or reflect.
 Return JSON with mode, terms, constraints, encounteredBetween, ambiguities, interpretation, and objectKinds when the question explicitly restricts the result population. Put objectKinds in the JSON itself, not only in interpretation.
 Mode selection:
-- recall: Specific factual lookup for people, artifacts, education, employers, or specific topics (e.g. "Who studied at EPFL?", "Who worked at Noto?").
-- resurface: Contextual or problem-oriented discovery across the user's past encounters when working on a project, seeking relevant material, or connecting ideas (e.g. "I'm working on a performant 3D interaction website. What have I encountered before that might help?", "What have I saved about spatial audio?").
+- recall: Specific factual lookup for people, artifacts, education, employers, or specific named entities (e.g. "Who studied at EPFL?", "Who worked at Noto?").
+- resurface: Contextual, topical, thematic, or problem-oriented discovery across the user's past encounters, including single-word or paraphrased themes (e.g. "regret", "regrets", "career mistakes I wish I knew earlier", "brand identity and visual redesigns", "I'm working on a performant 3D interaction website. What have I encountered before that might help?", "What have I saved about spatial audio?").
 - reflect: Corpus-level pattern discovery across saved memory (e.g. "What patterns do you see among the people I keep saving?").
 Include objectKinds ONLY when the query explicitly restricts the search to people ('who'), artifacts ('what articles / what posts'), or clock events ('what encounters'). The phrasing 'What have I encountered before?' refers to saved memory generally across artifacts and people, NOT clock events; do NOT set objectKinds to ['encounter'] for such questions (leave objectKinds omitted). Do not silently count artifacts as people.
-terms are topical content words, not question grammar. constraints have field and value. Allowed
+terms are core topical content words only, never question grammar or conversational filler (omit words like "worth", "knowing", "before", "things", "good", "best", "wish", "earlier"). constraints have field and value. Allowed
 fields: school, organization, place, source_type, relationship_state, role, authored_by, profile_of,
 associated_with_concept, educated_at, employed_by, field_of_study. Include only explicit
 constraints. Preserve identities as named; do not invent aliases or facts. encounteredBetween is
@@ -134,7 +134,10 @@ const FALLBACK_STOPWORDS = new Set([
   "i", "me", "my", "we", "you", "your", "they", "them", "who", "what", "which", "where", "when", "why", "how",
   "that", "this", "these", "those", "it", "its", "into", "could", "would", "should", "can", "might", "may",
   "saved", "save", "encountered", "remember", "find", "place", "people", "person", "posts", "post", "articles", "article",
-  "anything", "something", "someone", "before", "help", "working", "project", "related", "inspire", "looking",
+  "anything", "something", "someone", "before", "after", "help", "working", "project", "related", "inspire", "looking",
+  "worth", "knowing", "know", "knew", "things", "thing", "good", "best", "better", "make", "making", "made",
+  "wish", "earlier", "later", "want", "need", "really", "actually", "just", "very", "much", "more", "most",
+  "changing", "change", "way", "ways", "ever", "never", "always", "still", "even", "also", "like", "time",
 ]);
 
 /**

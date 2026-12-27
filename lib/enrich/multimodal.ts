@@ -65,9 +65,9 @@ export async function extractPdfCarouselText(pdfBytes: Uint8Array): Promise<PdfT
 
   const parsed = await unpdfMod.extractText(pdfBytes, { mergePages: false });
   const pages = Array.isArray(parsed.text)
-    ? parsed.text.map((p) => p.replace(/\s+/g, " ").trim())
+    ? parsed.text.map((p) => p.replace(/\0/g, "").replace(/\s+/g, " ").trim())
     : typeof parsed.text === "string"
-      ? [parsed.text.replace(/\s+/g, " ").trim()]
+      ? [parsed.text.replace(/\0/g, "").replace(/\s+/g, " ").trim()]
       : [];
   const pageCount = parsed.totalPages ?? pages.length;
 

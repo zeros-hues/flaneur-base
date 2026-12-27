@@ -31,7 +31,7 @@ function Panel({id}:{id:string}){
   <p className="quiet small">A reviewed move from A into B is different from having A and B. Dates and Concept associations alone never confirm a move. Owner statements remain User claims, not independent source verification.</p>
   <button disabled={busy||!!pending} onClick={()=>void load()}>Inspect trajectories</button>{message&&<p role="alert">{message}</p>}
   {pending?<div><h3>Review trajectory decision</h3>{'from' in pending?<><p>{pending.from.label} → {pending.to.label}</p><p>Origin: concept:{pending.from.id}. Destination: concept:{pending.to.id}.</p>
-   <p>{pending.decision==='candidate'?'Unconfirmed inference candidate — does not establish a move.':'I explicitly confirm this Person made this transition.'}</p>
+   <p>{pending.decision==='candidate'?'Unconfirmed inference candidate (does not establish a move).':'I explicitly confirm this Person made this transition.'}</p>
    {pending.chronology&&<p>Recorded periods: {JSON.stringify(pending.chronology)}</p>}<p>Supporting observations: {pending.supportingObservationIds.join(', ')||'Independent owner statement; no source attachments.'}</p>
    {'candidateId' in pending&&pending.candidateId&&<p>Candidate being reviewed: {pending.candidateId}</p>}</>:<p>{pending.decision} exact statement {pending.observationId}</p>}
    <p className="observation-text">{pending.reason}</p><button disabled={busy} onClick={()=>void save()}>Save trajectory decision</button><button disabled={busy} onClick={()=>setPending(null)}>Cancel trajectory decision</button></div>:page&&<>
@@ -54,7 +54,7 @@ function Panel({id}:{id:string}){
      <button disabled={busy||!from||!to||!reason.trim()}>Review trajectory statement</button>{correcting&&<button type="button" onClick={()=>setCorrecting(null)}>Cancel trajectory correction</button>}
     </form></>}
    {page.items.map(item=><article key={item.id}><h3><Link href={`/concept/${item.claim.from.id}`}>{item.claim.from.label}</Link> → <Link href={`/concept/${item.claim.to.id}`}>{item.claim.to.label}</Link></h3>
-    <p>{item.confirmed?'Current owner-reviewed explicit transition':item.current?'Unconfirmed inferred candidate — not a Recall transition':'Historical / inactive / unsupported'}</p>
+    <p>{item.confirmed?'Current owner-reviewed explicit transition':item.current?'Unconfirmed inferred candidate (not a Recall transition)':'Historical / inactive / unsupported'}</p>
     <p>Statement: {item.id}. Recorded: {item.recordedAt}.</p><p className="observation-text">{item.text}</p>
     <p>Recorded supporting observations: {item.claim.supportingObservationIds.join(', ')||'Independent owner statement; no source attachments.'}</p>
     {item.claim.decision==='correct'&&<p>Revises statement: {item.claim.observationId}</p>}

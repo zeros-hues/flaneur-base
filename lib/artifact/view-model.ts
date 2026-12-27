@@ -24,6 +24,18 @@ export interface BilletNoteSegment {
   highlighted: boolean;
 }
 
+export interface ArtifactExtractedSection {
+  id: string;
+  kind: "carousel_slides" | "visual_analysis" | "reshared" | "image_alt";
+  truthLayer: "extracted" | "source";
+  eyebrow: string;
+  title: string;
+  summary: string | null;
+  keyPoints: string[];
+  slides: Array<{ label: string; text: string }>;
+  extractedText: string | null;
+}
+
 export interface ArtifactViewModel {
   id: string;
   archived: boolean;
@@ -36,6 +48,7 @@ export interface ArtifactViewModel {
   sourceUrl: string | null;
   sourceDomain: string | null;
   paragraphs: ProseParagraph[];
+  extractedMedia: ArtifactExtractedSection[];
   hasStoredText: boolean;
   nextOffset: number | null;
   legacyPersonId: string | null;
@@ -216,7 +229,31 @@ function deriveEyebrowAndPlatform(
   };
 }
 
-function extractFallbackAuthor(text: string | null, sourceUrl: string | null): string | null {
+function cleanStoredAuthorSnapshot(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const scrubbed = raw
+    .replace(/^\(\d+\+?\)\s*/g, "")
+    .replace(/\s*(?:\||—|–|-)\s*(?:linkedin|twitter|x|medium|substack|youtube)\s*$/i, "")
+    .trim();
+  if (!scrubbed || /^https?:\/\//i.test(scrubbed)) return null;
+  const primary = scrubbed
+    .split(/\s*[•·|—–]\s*/)[0]
+    ?.replace(/\b(?:he\/him|she\/her|they\/them|he\/they|she\/they)\b/gi, "")
+    .replace(/\b(?:1st|2nd|3rd\+?)\b/gi, "")
+    .replace(/\s+(?:reposted\s+this|shared\s+this|commented\s+on\s+this|liked\s+this)\b.*$/i, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return primary && primary.length >= 2 && primary.length <= 64 ? primary : null;
+}
+
+function extractFallbackAuthor(
+  text: string | null,
+  sourceUrl: string | null,
+  authorSnapshot?: string | null,
+): string | null {
+  const fromSnapshot = cleanStoredAuthorSnapshot(authorSnapshot);
+  if (fromSnapshot) return fromSnapshot;
+
   // Check LinkedIn post URL slug: /posts/guidorosso_... or /in/marco-rossi
   if (sourceUrl) {
     try {
@@ -255,6 +292,180 @@ function extractFallbackAuthor(text: string | null, sourceUrl: string | null): s
   return null;
 }
 
+const EXTRACTED_MARKER_RE =
+  /^\[(Carousel Document:[^\]]+|Carousel Slides(?:\s*\([^)]+\))?|Reshared post|Reshared from [^\]]+|Image\s*\d*(?:\s*\([^)]+\))?|Post Image|Image alt|Visual[^\]]*)\](?::\s*(.*))?$/i;
+
+/** Strips raw academic PDF line-number columns (e.g. "001 002 003 004") from unpdf slide dumps. */
+function cleanSlideOcrText(raw: string): string {
+  return sanitizeProseLine(
+    raw
+      .replace(/(?:^|\s)(?:\d{3}\s+){3,}/g, " ")
+      .replace(/\b\d{3}\b(?=\s+\d{3}\b)/g, "")
+      .replace(/\s{2,}/g, " "),
+  );
+}
+
+/**
+ * Separates structured multimodal blocks ([Carousel Document], [Carousel Slides], Gemini Vision
+ * extractions, [Reshared post], [Image alt]) from the primary author caption so the Broadsheet
+ * preserves strict Truth Layer boundaries (SOURCE caption vs EXTRACTED slides/visuals).
+ */
+function partitionSourceAndExtractedBlocks(rawText: string | null): {
+  captionText: string | null;
+  extractedMedia: ArtifactExtractedSection[];
+} {
+  if (!rawText) return { captionText: null, extractedMedia: [] };
+  const normalized = rawText.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return { captionText: null, extractedMedia: [] };
+
+  const chunks = normalized.split(/\n{2,}/);
+  const captionChunks: string[] = [];
+  const extractedMedia: ArtifactExtractedSection[] = [];
+  let pendingCarouselTitle: string | null = null;
+
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const chunk = chunks[idx]!.trim();
+    if (!chunk) continue;
+    const lines = chunk.split("\n");
+    const firstLine = lines[0]?.trim() ?? "";
+    const match = EXTRACTED_MARKER_RE.exec(firstLine);
+
+    if (!match) {
+      captionChunks.push(chunk);
+      continue;
+    }
+
+    const header = match[1]!.trim();
+    const inlineRest = (match[2] ?? "").trim();
+    const bodyLines = [
+      ...(inlineRest ? [inlineRest] : []),
+      ...lines.slice(1).map((l) => l.trim()).filter(Boolean),
+    ];
+    const body = bodyLines.join("\n").trim();
+
+    if (/^Carousel Document:/i.test(header)) {
+      const docTitle = header.replace(/^Carousel Document:\s*/i, "").trim();
+      pendingCarouselTitle = docTitle || "Carousel Document";
+      // If there is no subsequent [Carousel Slides] chunk, emit a clean metadata note
+      const nextChunk = chunks[idx + 1]?.trim() ?? "";
+      if (!/^\[Carousel Slides/i.test(nextChunk)) {
+        extractedMedia.push({
+          id: `ext-${idx}`,
+          kind: "carousel_slides",
+          truthLayer: "extracted",
+          eyebrow: "EXTRACTED · CAROUSEL DOCUMENT",
+          title: pendingCarouselTitle,
+          summary: body || null,
+          keyPoints: [],
+          slides: [],
+          extractedText: null,
+        });
+        pendingCarouselTitle = null;
+      }
+      continue;
+    }
+
+    if (/^Carousel Slides\s*\(Visual OCR\)/i.test(header) || /^(?:Image\s*\d+|Post Image|Visual)/i.test(header)) {
+      const summaryLines: string[] = [];
+      let extractedText: string | null = null;
+      let keyPoints: string[] = [];
+      for (const line of bodyLines) {
+        if (/^Text in media:\s*/i.test(line)) {
+          extractedText = cleanSlideOcrText(line.replace(/^Text in media:\s*/i, ""));
+        } else if (/^Key points:\s*/i.test(line)) {
+          keyPoints = line
+            .replace(/^Key points:\s*/i, "")
+            .split(/\s*·\s*/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+        } else {
+          summaryLines.push(sanitizeProseLine(line));
+        }
+      }
+      extractedMedia.push({
+        id: `ext-${idx}`,
+        kind: "visual_analysis",
+        truthLayer: "extracted",
+        eyebrow: "EXTRACTED · VISUAL ANALYSIS",
+        title: pendingCarouselTitle ?? header.replace(/\s*\(Visual\)$/i, ""),
+        summary: summaryLines.join(" ").trim() || null,
+        keyPoints,
+        slides: [],
+        extractedText,
+      });
+      pendingCarouselTitle = null;
+      continue;
+    }
+
+    if (/^Carousel Slides/i.test(header)) {
+      const slideMatches = [...body.matchAll(/(?:^|\n)Slide\s+(\d+):\s*([\s\S]*?)(?=(?:\nSlide\s+\d+:)|$)/gi)];
+      const slides =
+        slideMatches.length > 0
+          ? slideMatches.map((m) => ({
+              label: `SLIDE ${String(m[1]).padStart(2, "0")}`,
+              text: cleanSlideOcrText(m[2] ?? ""),
+            }))
+          : body
+            ? [{ label: "SLIDES", text: cleanSlideOcrText(body) }]
+            : [];
+      const countMatch = header.match(/\((\d+\s+pages?)\)/i);
+      const deckTitle = pendingCarouselTitle ?? (countMatch ? `PDF Carousel (${countMatch[1]})` : "PDF Carousel");
+      extractedMedia.push({
+        id: `ext-${idx}`,
+        kind: "carousel_slides",
+        truthLayer: "extracted",
+        eyebrow: "EXTRACTED · PDF SLIDE DECK",
+        title: deckTitle,
+        summary: null,
+        keyPoints: [],
+        slides: slides.filter((s) => s.text.length > 0),
+        extractedText: null,
+      });
+      pendingCarouselTitle = null;
+      continue;
+    }
+
+    if (/^Reshared/i.test(header)) {
+      extractedMedia.push({
+        id: `ext-${idx}`,
+        kind: "reshared",
+        truthLayer: "source",
+        eyebrow: "SOURCE · RESHARED POST",
+        title: header,
+        summary: body ? sanitizeProseLine(body) : null,
+        keyPoints: [],
+        slides: [],
+        extractedText: null,
+      });
+      continue;
+    }
+
+    if (/^Image alt/i.test(header)) {
+      if (body) {
+        extractedMedia.push({
+          id: `ext-${idx}`,
+          kind: "image_alt",
+          truthLayer: "extracted",
+          eyebrow: "EXTRACTED · IMAGE ALT TEXT",
+          title: "Media description",
+          summary: sanitizeProseLine(body),
+          keyPoints: [],
+          slides: [],
+          extractedText: null,
+        });
+      }
+      continue;
+    }
+
+    captionChunks.push(chunk);
+  }
+
+  return {
+    captionText: captionChunks.length > 0 ? captionChunks.join("\n\n") : null,
+    extractedMedia,
+  };
+}
+
 function splitParagraphs(rawText: string | null): string[] {
   if (!rawText) return [];
   const normalized = rawText.replace(/\r\n/g, "\n").trim();
@@ -284,18 +495,27 @@ function deriveHeadline(paragraphs: string[], sourceDomain: string | null, fallb
   }
 
   const first = paragraphs[0]!;
-  // If the first paragraph is a crisp standalone title (<= 88 chars and doesn't end with a long multi-sentence body),
-  // promote it to the Hero Headline and keep subsequent paragraphs as reading prose.
+  // If the first paragraph is a crisp standalone title (<= 96 chars, single sentence),
+  // promote it to the Hero Headline and avoid repeating it verbatim as paragraph 1.
   const firstSentences = first.split(/(?<=[.!?])\s+/).filter(Boolean);
-  if (paragraphs.length > 1 && first.length <= 88 && firstSentences.length === 1) {
+  if (paragraphs.length > 1 && first.length <= 96 && firstSentences.length === 1) {
     return {
-      headline: sanitizeArtifactHeading(first, 88),
+      headline: sanitizeArtifactHeading(first, 96),
       bodyParagraphs: paragraphs.slice(1),
     };
   }
 
-  // Otherwise derive a concise editorial headline from the opening sentence/clause while keeping all prose intact
+  // If paragraph 1 has multiple sentences and the opening sentence fits cleanly as the headline,
+  // promote the opening sentence and keep the remainder of paragraph 1 without duplicating it.
   const leadClause = firstSentences[0] ?? first;
+  if (firstSentences.length > 1 && leadClause.length <= 96) {
+    const restOfFirst = firstSentences.slice(1).join(" ").trim();
+    return {
+      headline: sanitizeArtifactHeading(leadClause, 96),
+      bodyParagraphs: restOfFirst ? [restOfFirst, ...paragraphs.slice(1)] : paragraphs.slice(1),
+    };
+  }
+
   return {
     headline: sanitizeArtifactHeading(leadClause, 84),
     bodyParagraphs: paragraphs,
@@ -348,6 +568,8 @@ export function buildBilletNoteSegments(note: string | null): BilletNoteSegment[
 const URL_OR_DOMAIN_RE =
   /(https?:\/\/[^\s)<>]+[^\s.,;:!?)<>])|(?<![@\w/.-])\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|dev|io|org|net|co|ai|app|design|studio|xyz|me|fr|uk)(?:\/[^\s.,;:!?)<>]*)?)\b/gi;
 
+const SHORTLINK_HOSTS = new Set(["lnkd.in", "bit.ly", "t.co", "tinyurl.com", "goo.gl", "youtu.be", "ow.ly"]);
+
 function shortenUrlLabel(href: string): string {
   try {
     const u = new URL(href);
@@ -355,6 +577,13 @@ function shortenUrlLabel(href: string): string {
     const path = u.pathname.replace(/\/+$/, "");
     if (!path || path === "/") return host;
     const tail = path.split("/").filter(Boolean).slice(-1)[0] ?? host;
+    // Preserve shortlink & opaque ID tokens verbatim (e.g. lnkd.in/gmF_VxRZ, never "gmF VxRZ")
+    const isOpaqueToken =
+      SHORTLINK_HOSTS.has(host.toLowerCase()) ||
+      (/^[A-Za-z0-9_-]{4,16}$/.test(tail) && /[A-Z]/.test(tail) && /[a-z]/.test(tail) && /[0-9_-]/.test(tail));
+    if (isOpaqueToken) {
+      return `${host}/${tail}`;
+    }
     const cleanTail = decodeURIComponent(tail).replace(/[-_]+/g, " ").trim();
     if (cleanTail.length >= 3 && cleanTail.length <= 28) return cleanTail;
     return `${host}${path.slice(0, 18)}…`;
@@ -466,8 +695,13 @@ export function buildArtifactViewModel(detail: ArtifactDetail): ArtifactViewMode
   const artifact = detail.artifact;
   const sourceUrl = artifact?.sourceUrl ?? detail.sources[0]?.sourceUrl ?? null;
   const { eyebrow, platform, domain } = deriveEyebrowAndPlatform(artifact?.type ?? "artifact", sourceUrl);
-  const rawParagraphs = splitParagraphs(artifact?.text ?? null);
-  const fallbackAuthor = extractFallbackAuthor(artifact?.text ?? null, sourceUrl);
+  const { captionText, extractedMedia } = partitionSourceAndExtractedBlocks(artifact?.text ?? null);
+  const rawParagraphs = splitParagraphs(captionText);
+  const storedAuthorSnapshot =
+    artifact && "authorSnapshot" in artifact && typeof artifact.authorSnapshot === "string"
+      ? artifact.authorSnapshot
+      : null;
+  const fallbackAuthor = extractFallbackAuthor(artifact?.text ?? null, sourceUrl, storedAuthorSnapshot);
   const { headline, bodyParagraphs } = deriveHeadline(rawParagraphs, domain, fallbackAuthor);
 
   // Locate primary user capture note (`reason_for_noticing`):
@@ -496,7 +730,11 @@ export function buildArtifactViewModel(detail: ArtifactDetail): ArtifactViewMode
   const captureNoteSegments = buildBilletNoteSegments(captureNote);
   const paragraphs = buildHighlightedParagraphs(bodyParagraphs, captureNote);
 
-  const primaryDateIso = artifact?.capturedAt ?? detail.sources[0]?.capturedAt ?? null;
+  const publishedIso =
+    artifact && "publishedAt" in artifact && typeof artifact.publishedAt === "string"
+      ? artifact.publishedAt
+      : null;
+  const primaryDateIso = publishedIso ?? artifact?.capturedAt ?? detail.sources[0]?.capturedAt ?? null;
 
   return {
     id: detail.id,
@@ -510,6 +748,7 @@ export function buildArtifactViewModel(detail: ArtifactDetail): ArtifactViewMode
     sourceUrl,
     sourceDomain: domain,
     paragraphs,
+    extractedMedia,
     hasStoredText: Boolean(artifact?.text && artifact.text.trim().length > 0),
     nextOffset: artifact?.nextOffset ?? null,
     legacyPersonId: artifact?.legacyPersonId ?? null,

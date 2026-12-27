@@ -3,7 +3,13 @@ import type postgres from "postgres";
 import { z } from "zod";
 import { postPermalinkUrn } from "../capture/linkedin-post-id";
 import { SOURCE_RESOLUTION_VERSION } from "../capture/source-plan";
-import { DEFAULT_IMPORT_CHUNK_SIZE, MAX_IMPORT_CHUNK_SIZE } from "./connections-csv";
+import {
+  CONNECTIONS_CSV_ADAPTER_ID,
+  CONNECTIONS_CSV_URL_IDENTITY_KIND,
+  DEFAULT_IMPORT_CHUNK_SIZE,
+  MAX_IMPORT_CHUNK_SIZE,
+  normalizeLinkedinProfileUrl,
+} from "./connections-csv";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const POST_URN_RE = /^urn:li:(activity|ugcPost|share):\d+$/;
@@ -137,15 +143,19 @@ function parsePublishedAt(raw: string | null | undefined): { publishedAt: Date |
   return { publishedAt: date, precision: "day" };
 }
 
+function stripNul(value: string): string {
+  return value.replace(/\0/g, "");
+}
+
 function normalizeHashtags(hashtags: string[] | undefined): string[] {
   if (!hashtags?.length) return [];
-  return [...new Set(hashtags.map((tag) => tag.replace(/^#/, "").trim().toLowerCase()).filter(Boolean))];
+  return [...new Set(hashtags.map((tag) => stripNul(tag).replace(/^#/, "").trim().toLowerCase()).filter(Boolean))];
 }
 
 /**
  * Chunked, idempotent bulk importer for LinkedIn Saved Posts JSON exports.
- * - Inserts new artifacts strictly into the 'dormant' tier with zero synthetic encounters.
- * - Produces capture-source-v1 compatible source_identity keys for seamless Le Billet promotion.
+ * - Inserts saved posts directly into the 'stamped' tier (every saved post was intentionally saved).
+ * - Produces capture-source-v1 compatible source_identity keys for seamless Le Billet re-capture.
  * - Never downgrades an existing 'stamped' artifact or overwrites user notes.
  */
 export async function importSavedPosts(
@@ -256,31 +266,61 @@ export async function importSavedPosts(
             const artifactId = randomUUID();
             const { publishedAt, precision } = parsePublishedAt(item.publishedAt);
             const capturedAt = parseIsoOrLinkedinDate(item.savedAt) ?? now;
-            const authorSnapshot =
+            const authorSnapshotRaw =
               item.authorName && item.authorHeadline
                 ? `${item.authorName} · ${item.authorHeadline}`
                 : item.authorHeadline ?? item.authorName ?? null;
+            const authorSnapshot = authorSnapshotRaw ? stripNul(authorSnapshotRaw) : null;
+            const safeBodyText = stripNul(item.bodyText);
+            const safePostType = item.postType ? stripNul(item.postType) : null;
             const hashtags = normalizeHashtags(item.hashtags);
 
+            let matchedPersonId: string | null = null;
+            const normalizedAuthorUrl = normalizeLinkedinProfileUrl(item.authorProfileUrl);
+            if (normalizedAuthorUrl) {
+              const withoutSlash = normalizedAuthorUrl.replace(/\/+$/, "");
+              const authorKey = sha256(normalizedAuthorUrl);
+              const [matchedPerson] = await tx<{ id: string }[]>`
+                select p.id
+                from public.person p
+                join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null
+                where not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+                  and (
+                    lower(p.profile_url) = ${normalizedAuthorUrl}
+                    or lower(p.profile_url) = ${withoutSlash}
+                    or exists (
+                      select 1 from public.source_identity si
+                      where si.object_id = p.id
+                        and si.adapter_id = ${CONNECTIONS_CSV_ADAPTER_ID}
+                        and si.identity_kind = ${CONNECTIONS_CSV_URL_IDENTITY_KIND}
+                        and si.external_key = ${authorKey}
+                    )
+                  )
+                limit 1
+              `;
+              matchedPersonId = matchedPerson?.id ?? null;
+            }
+
             await tx`
-              insert into public.object_ref (id, kind, attention_tier)
-              values (${artifactId}, 'artifact', 'dormant')
+              insert into public.object_ref (id, kind, attention_tier, promoted_at)
+              values (${artifactId}, 'artifact', 'stamped', ${now})
             `;
             await tx`
               insert into public.artifact (
-                id, type, source_url, urn, migration_key,
+                id, person_id, type, source_url, urn, migration_key,
                 published_at, published_precision, post_type, body_text,
                 hashtags, author_headline_snapshot, captured_at, last_captured_at
               ) values (
                 ${artifactId},
+                ${matchedPersonId},
                 ${identity.type},
                 ${identity.sourceUrl},
                 ${identity.urn},
                 ${identity.migrationKey},
                 ${publishedAt},
                 ${precision},
-                ${item.postType ?? null},
-                ${item.bodyText},
+                ${safePostType},
+                ${safeBodyText},
                 ${hashtags},
                 ${authorSnapshot},
                 ${capturedAt},

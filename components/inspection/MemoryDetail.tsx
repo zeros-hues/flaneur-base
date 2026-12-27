@@ -13,9 +13,17 @@ function observationLayerLabel(layer: string): string {
   return "Extracted text";
 }
 
-export function MemoryDetail({ detail, query }: { detail: Detail; query: Record<string, string> }) {
+export function MemoryDetail({
+  detail,
+  query,
+  mediaEnabled = false,
+}: {
+  detail: Detail;
+  query: Record<string, string>;
+  mediaEnabled?: boolean;
+}) {
   if (detail.kind === "artifact") {
-    return <ArtifactSheet detail={detail} query={query} />;
+    return <ArtifactSheet detail={detail} query={query} mediaEnabled={mediaEnabled} />;
   }
 
   const page = (key: string, value: string | number) =>

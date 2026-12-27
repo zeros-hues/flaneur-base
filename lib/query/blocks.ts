@@ -1,5 +1,6 @@
 // The generative UI contract: the server decides composition, the client renders blocks in order.
 import type { AskSource } from "@/lib/ask";
+import type { PersonCompletenessState } from "@/lib/memory/completeness";
 import type { Coverage, EmptyReason, RoutedQuery, SearchHit } from "@/lib/search/types";
 import type { MemoryBlock } from "./memory";
 
@@ -26,6 +27,7 @@ export interface DormantMatchItem {
   subtitle: string | null;
   sourceUrl: string | null;
   href: string;
+  completenessState?: PersonCompletenessState;
 }
 
 export interface QueryResponse {

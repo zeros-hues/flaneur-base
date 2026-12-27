@@ -67,7 +67,7 @@ export function NotebookExport() {
 
   return (
     <section className="settings-section">
-      <h2 className="sheet-label">export</h2>
+      <h2 className="sheet-label">NOTEBOOK EXPORT</h2>
       <div className="settings-export__row">
         <button type="button" className="textlink" disabled={busy} onClick={() => void download()}>
           {busy ? <span className="settings-thinking">thinking...</span> : "download notebook JSON"}

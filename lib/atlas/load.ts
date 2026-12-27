@@ -1,6 +1,9 @@
 import "server-only";
 import { sql } from "@/lib/db";
-import { PERSON_SYNTHESIS_FIELD_KEY } from "@/lib/processing/synthesis-prompts";
+import {
+  DORMANT_POST_SYNTHESIS_FIELD_KEY,
+  PERSON_SYNTHESIS_FIELD_KEY,
+} from "@/lib/processing/synthesis-prompts";
 import {
   buildAtlasModel,
   type AtlasArtifactInput,
@@ -95,8 +98,10 @@ export async function loadAtlas(): Promise<AtlasModel> {
         personId: string | null;
         personName: string | null;
         sourceUrl: string;
+        hashtags: string[] | null;
         specimenSnapshotId: string | null;
         concepts: string[] | null;
+        synthesisConcepts: string[] | null;
         savedAt: string | null;
       }[]>`
         select
@@ -106,6 +111,7 @@ export async function loadAtlas(): Promise<AtlasModel> {
           a.person_id as "personId",
           p.name as "personName",
           a.source_url as "sourceUrl",
+          a.hashtags,
           to_char(a.captured_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "savedAt",
           (
             select cs.snapshot_id from public.capture_specimen cs
@@ -118,7 +124,21 @@ export async function loadAtlas(): Promise<AtlasModel> {
             from public.concept_link cl
             join public.concept c on c.id = cl.concept_id
             where cl.artifact_id = a.id
-          ) as concepts
+          ) as concepts,
+          (
+            select array(
+              select jsonb_array_elements_text(o.structured_value->'concepts_and_domains')
+            )
+            from public.observation o
+            join public.object_ref orf on orf.id = o.id and orf.archived_at is null
+            where o.subject_id = a.id
+              and o.truth_layer = 'inferred'
+              and o.field_key = ${DORMANT_POST_SYNTHESIS_FIELD_KEY}
+              and jsonb_typeof(o.structured_value->'concepts_and_domains') = 'array'
+              and not exists (select 1 from public.observation newer where newer.supersedes_id = o.id)
+            order by o.recorded_at desc
+            limit 1
+          ) as "synthesisConcepts"
         from public.artifact a
         join public.object_ref r on r.id = a.id
           and r.kind = 'artifact'
@@ -127,7 +147,7 @@ export async function loadAtlas(): Promise<AtlasModel> {
         left join public.person p on p.id = a.person_id
         where not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
         order by a.captured_at desc, a.id asc
-        limit 500
+        limit 1000
       `,
       tx<{ kind: string; count: number }[]>`
         select r.kind, count(*)::int as count
@@ -156,6 +176,13 @@ export async function loadAtlas(): Promise<AtlasModel> {
 
     const artifacts: AtlasArtifactInput[] = artifactRows.map((row) => {
       const firstLine = (row.bodyText ?? "").split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+      const mergedConcepts = Array.from(
+        new Set([
+          ...(row.concepts ?? []),
+          ...(row.synthesisConcepts ?? []),
+          ...(row.hashtags ?? []).slice(0, 4).map((h) => h.replace(/^#/, "").trim()),
+        ].filter(Boolean)),
+      );
       return {
         id: row.id,
         title: firstLine || row.authorHeadline || row.sourceUrl,
@@ -163,7 +190,7 @@ export async function loadAtlas(): Promise<AtlasModel> {
         personId: row.personId,
         sourceUrl: row.sourceUrl,
         specimenSnapshotId: row.specimenSnapshotId,
-        concepts: row.concepts ?? [],
+        concepts: mergedConcepts,
         savedAt: row.savedAt,
       };
     });

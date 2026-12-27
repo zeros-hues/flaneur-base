@@ -18,15 +18,140 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px 32px 84px;
+  padding: 20px 32px 64px;
+  overflow: hidden;
 }
 
 .street-idle-wrap {
+  position: relative;
+  z-index: 3;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+}
+
+/* ---- Full-Viewport Dual-Layer Parisian Architectural Map ----------------- */
+
+.street-map {
+  position: fixed;
+  inset: 64px 0 0 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background: var(--paper);
+  animation: street-map-arrive 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.street-map--leaving {
+  opacity: 0;
+}
+
+@keyframes street-map-arrive {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.street-map__plane {
+  position: absolute;
+  inset: -10px;
+  will-change: transform;
+}
+
+.street-map__canvas,
+.street-map__district,
+.street-map__coords-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.street-map__canvas {
+  object-fit: cover;
+}
+
+.street-map__district {
+  will-change: opacity;
+}
+
+.street-map__coord-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  fill: rgba(74, 78, 86, 0.76);
+  animation: street-coord-fade 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes street-coord-fade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Subtle Peripheral Archival Composition Stamps (dead-zone margins, desktop only) */
+.street-peri-stamps {
+  position: fixed;
+  inset: 64px 0 0 0;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: street-follow-arrive 260ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.street[data-focused] .street-peri-stamps,
+.street[data-typing] .street-peri-stamps {
+  opacity: 0.16;
+}
+
+.street-peri-stamps--leaving {
+  opacity: 0 !important;
+}
+
+.street-peri-stamp {
+  position: absolute;
+  display: inline-block;
+  line-height: 0;
+  color: var(--signal-red);
+}
+
+.street-peri-stamp--postmark {
+  top: 22px;
+  left: 28px;
+  opacity: 0.42;
+  transform: rotate(-8deg);
+}
+
+.street-peri-stamp--carte {
+  bottom: 24px;
+  left: 30px;
+  opacity: 0.44;
+  transform: rotate(-2.5deg);
+}
+
+.street-peri-stamp--exemplaire {
+  bottom: 24px;
+  right: 32px;
+  opacity: 0.38;
+  color: var(--ink-blue);
+  transform: rotate(1.5deg);
 }
 
 /* Unified 3:5 (58% / 42%) Active Stage:
@@ -61,8 +186,8 @@
 .street[data-idle] .street-inquiry {
   align-items: center;
   justify-content: center;
-  max-width: 1040px;
-  padding: 64px 0 96px;
+  max-width: 760px;
+  padding: 24px 0 36px;
 }
 
 .street:not([data-idle]) .street-inquiry {
@@ -74,17 +199,40 @@
 .street-headline {
   position: relative;
   z-index: 2;
-  margin: 0 0 28px;
+  margin: 0 0 24px;
   text-align: center;
   font-family: var(--serif);
-  font-size: clamp(32px, 3.1vw, 44px);
+  font-size: clamp(32px, 3vw, 42px);
   font-weight: 400;
   line-height: 1.12;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.022em;
   color: var(--ink);
+  animation: street-desk-arrive 240ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
   transition:
-    opacity 160ms var(--ease-paper),
-    transform 160ms var(--ease-paper);
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes street-desk-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes street-follow-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (min-width: 901px) {
@@ -95,10 +243,10 @@
 
 .street-headline--leaving {
   opacity: 0;
-  transform: translateY(-10px);
+  transform: translateY(-8px);
 }
 
-/* ---- Search Bar (Idle #FDFCF9 Hairline Box -> Active Luminous Warm-Ivory Register) */
+/* ---- Search Bar (Idle Crisp Cotton Box -> Active Luminous Warm-Ivory Register) */
 
 .street-search {
   position: relative;
@@ -109,7 +257,8 @@
 }
 
 .street-search--idle {
-  max-width: 640px;
+  max-width: 580px;
+  animation: street-desk-arrive 240ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
 }
 
 .street-search--active {
@@ -120,8 +269,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
+  overflow: hidden;
   transition:
     background-color var(--motion-layout) var(--ease-paper),
     border-color var(--motion-micro) var(--ease-paper),
@@ -129,30 +279,30 @@
 }
 
 .street-search--idle .street-search__box {
-  min-height: 56px;
-  background: #fdfcf9;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 3px;
-  padding: 15px 18px;
+  min-height: 54px;
+  background: #FFFFFF;
+  border: 1px solid #D8D4CA;
+  border-radius: 2px;
+  padding: 15px 18px 16px;
 }
 
 .street-search--idle:focus-within .street-search__box {
-  border-color: rgba(26, 26, 26, 0.36);
+  border-color: rgba(26, 26, 26, 0.32);
 }
 
 .street-search--active .street-search__box {
   background: var(--surface-dossier);
   border: 0;
   border-radius: 0;
-  padding: 13px 18px 12px;
+  padding: 13px 18px 14px;
 }
 
 .street-search__idle-caret {
   width: 1.5px;
   height: 18px;
-  background: var(--ink-blue);
+  background: var(--ink);
   flex-shrink: 0;
-  opacity: 0.85;
+  opacity: 0.72;
 }
 
 .street-search__field {
@@ -246,19 +396,27 @@
   }
 }
 
-/* Sunlit Yellow (#FFD43B) bottom accent rule:
- * Idle rest: crisp left segment; Focus/Active: sweeps L->R to 100% (220ms).
+/* Sunlit Yellow (#FFD43B) bottom-left accent bar embedded along the bottom edge of the search box:
+ * Idle rest: short bottom-left tick (26%); Focus/Active: draws cleanly L->R to 100% (240ms, cubic-bezier(0.16, 1, 0.3, 1)).
  */
 .street-search__rule {
-  position: relative;
-  height: 2px;
-  width: 100%;
-  margin-top: 4px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
   overflow: hidden;
+  pointer-events: none;
 }
 
-.street-search--active .street-search__rule {
-  margin-top: 0;
+.street-search__rule::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 26%;
+  background: var(--highlight);
 }
 
 .street-search__rule::after {
@@ -267,46 +425,290 @@
   inset: 0;
   background: var(--highlight);
   transform-origin: left center;
-  transform: translateX(26px) scaleX(0.18);
-  transition: transform 220ms var(--ease-paper);
+  transform: scaleX(0);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .street-search__rule--full::after,
 .street-search--active .street-search__rule::after {
-  transform: translateX(0) scaleX(1);
+  transform: scaleX(1);
+}
+
+.street-thinking-ledger {
+  margin-top: 14px;
+  animation: street-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.street-thinking-rule {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  background: rgba(26, 26, 26, 0.08);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.street-thinking-rule::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: var(--highlight);
+  animation: street-ink-sweep 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes street-ink-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
 }
 
 .street-thinking {
-  margin-top: 12px;
+  margin: 0;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+  color: var(--ink-quiet);
+}
+
+.street-thinking__stage {
+  display: inline-block;
+  animation: street-coord-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Centered Metadata + Vermilion Inline Stamps + TRY ASKING */
+.street-idle-meta {
+  position: relative;
+  z-index: 3;
+  width: min(100%, 760px);
+  margin: 16px auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  text-align: center;
+  animation: street-follow-arrive 240ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.street[data-typing] .street-idle-meta {
+  opacity: 0.5;
+}
+
+.street-idle-meta--leaving {
+  opacity: 0 !important;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.street-idle-pulse {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--ink-quiet);
+}
+
+.street-idle-pulse__dot {
+  opacity: 0.45;
+}
+
+.street-stamps-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.street-stamp-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  line-height: 0;
+  color: var(--signal-red);
+  cursor: pointer;
+  transform-origin: center;
+  will-change: transform;
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms var(--ease-paper);
+}
+
+.street-stamp-btn:focus-visible {
+  outline: 1px solid var(--signal-red);
+  outline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .street-stamp-btn:hover {
+    transform: scale(0.985);
+  }
+}
+
+.street-stamp-btn--pressed {
+  animation: street-stamp-click 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes street-stamp-click {
+  0% { transform: scale(1); }
+  45% { transform: scale(0.96); }
+  100% { transform: scale(1); }
+}
+
+/* Centered TRY ASKING suggested-questions ledger inside the luminous paper clearing */
+.street-try-asking {
+  margin-top: 6px;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.street[data-focused]:not([data-typing]) .street-try-asking {
+  opacity: 0.5;
+}
+
+.street-try-asking__label {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--margin-text);
+}
+
+.street-try-asking__list {
+  margin: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  justify-content: center;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-quiet);
+  white-space: nowrap;
+}
+
+.street-try-asking__item {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.street-try-asking__dot {
+  margin: 0 9px;
+  font-style: normal;
+  color: var(--margin-text);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.street-try-asking__btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 1px 0;
+  font-family: inherit;
+  font-style: italic;
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  transition: color 160ms var(--ease-paper);
+}
+
+.street-try-asking__btn:focus-visible {
+  outline: 1px solid var(--ink-blue);
+  outline-offset: 3px;
   color: var(--ink-blue);
-  animation: street-fade 220ms var(--ease-paper) both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .street-try-asking__btn:hover {
+    color: var(--ink-blue);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .street-map,
+  .street-headline,
+  .street-search--idle,
+  .street-idle-meta,
+  .street-peri-stamps,
+  .street-map__coord-label {
+    animation: none !important;
+  }
+  .street-thinking-rule::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
 }
 
 /* ---- Localized Archival Cobalt Cyanotype Map Bloom & Stamps -------------- */
 
+/* Subtle left-margin cartographic datum balancing the bold eastern cyanotype wash */
+.street-datum {
+  position: absolute;
+  left: -32px;
+  top: 236px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+}
+
+.street-datum__line {
+  width: 56px;
+  height: 1px;
+  background: rgba(27, 79, 156, 0.18);
+}
+
+.street-datum__label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: rgba(26, 26, 26, 0.34);
+}
+
 .cyanotype {
   position: absolute;
   z-index: 1;
-  right: calc(50% - 556px);
-  top: -18px;
-  width: 560px;
-  height: 460px;
+  /* Anchored across the open eastern studio wing — mathematically clear of centered 640px desk & TRY ASKING */
+  left: calc(50% + 224px);
+  top: -84px;
+  width: min(760px, 52vw);
+  height: min(580px, 68vh);
   pointer-events: none;
   user-select: none;
+  overflow: visible;
 }
 
 /* Continuous atmospheric cyanotype substrate peeking softly behind right margin */
 .cyanotype--results {
   position: absolute;
-  top: -12px;
-  right: -196px;
-  width: 460px;
-  height: 378px;
-  opacity: 0.56;
+  left: auto;
+  top: -16px;
+  right: -220px;
+  width: 520px;
+  height: 410px;
+  opacity: 0.52;
   z-index: 0;
 }
 
@@ -317,26 +719,34 @@
   width: 100%;
   height: 100%;
   display: block;
+  will-change: transform;
+}
+
+.cyanotype__canvas {
+  transform-origin: 58% 50%;
 }
 
 .cyanotype__map {
-  transform-origin: 296px 226px;
-  transition: transform 240ms var(--ease-paper);
+  transform-origin: 58% 50%;
 }
 
 .cyanotype__coords {
   position: absolute;
-  top: 40px;
-  right: 24px;
+  top: 42px;
+  left: 196px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1.38;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   color: var(--ink-quiet);
+}
+
+.cyanotype__coord-line {
+  animation: street-fade 220ms var(--ease-paper) both;
 }
 
 .street-stamps {
@@ -354,17 +764,19 @@
   line-height: 0;
   transform-origin: center;
   flex-shrink: 0;
+  will-change: transform;
 }
 
+/* 3-phase Pixar physical dry-ink stamp strike: anticipation lift -> decisive press -> critically damped settle */
 .hanko-seal--pressed {
-  animation: hanko-press 140ms var(--ease-paper) both;
+  animation: hanko-press 260ms var(--ease-paper) both;
 }
 
 @keyframes hanko-press {
-  0% { transform: scale(1); }
-  28% { transform: scale(1.03); }
-  66% { transform: scale(0.94); }
-  100% { transform: scale(1); }
+  0% { transform: scale(1) rotate(0deg); }
+  20% { transform: scale(1.05) rotate(-5deg); }
+  48% { transform: scale(0.90) rotate(-1.5deg); }
+  100% { transform: scale(1) rotate(0deg); }
 }
 
 .archive-stamp {
@@ -763,17 +1175,19 @@
   grid-row: 1 / span 2;
   position: relative;
   min-width: 0;
+  margin-top: 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
 
 .synthesis {
   position: relative;
   z-index: 2;
+  margin-top: 0;
   background: linear-gradient(180deg, rgba(235, 241, 250, 0.92) 0%, rgba(229, 237, 248, 0.88) 100%);
   border: 1px solid rgba(27, 79, 156, 0.09);
-  padding: 18px 20px;
+  padding: 15px 18px;
   backdrop-filter: blur(2px);
   animation: street-fade 280ms var(--ease-paper) both;
 }
@@ -808,7 +1222,18 @@
   border: 1px solid var(--hairline);
   padding: 16px 20px 18px;
   backdrop-filter: blur(2px);
-  animation: street-fade 300ms var(--ease-paper) 80ms both;
+  animation: street-dossier-arrive 280ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+
+@keyframes street-dossier-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .dossier__head {
@@ -1250,25 +1675,57 @@
 
 /* ---- Responsive (Mobile 375px & Tablet <= 900px) ------------------------- */
 
+@media (max-width: 760px) {
+  .street {
+    min-height: calc(100vh - 82px);
+  }
+  .street-map {
+    inset: 82px 0 0 0;
+  }
+}
+
 @media (max-width: 900px) {
   .street {
     padding: 0 18px 72px;
   }
 
   .street[data-idle] {
-    padding: 20px 18px 64px;
+    padding: 16px 18px 44px;
   }
 
   .street[data-idle] .street-inquiry {
-    padding: 28px 0 80px;
+    padding: 20px 0 24px;
   }
 
-  .cyanotype {
-    right: -46px;
-    top: 96px;
-    width: 320px;
-    height: 262px;
-    opacity: 0.85;
+  .street-peri-stamps {
+    display: none;
+  }
+
+  .street-try-asking {
+    max-width: 100%;
+    margin-top: 2px;
+  }
+
+  .street-try-asking__list {
+    flex-direction: column;
+    align-items: center;
+    flex-wrap: wrap;
+    white-space: normal;
+    gap: 3px;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .street-try-asking__dot {
+    display: none;
+  }
+
+  .street-map__coord-label {
+    font-size: 18px;
+  }
+
+  .street-datum {
+    display: none;
   }
 
   .cyanotype--results {
@@ -1276,10 +1733,7 @@
   }
 
   .cyanotype__coords {
-    top: auto;
-    bottom: 6px;
-    right: 54px;
-    font-size: 9.5px;
+    display: none;
   }
 
   .street-stamps {

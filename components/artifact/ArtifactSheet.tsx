@@ -30,9 +30,11 @@ const SECTION_DOM_ID: Record<SectionKey, string> = {
 export function ArtifactSheet({
   detail,
   query,
+  mediaEnabled = false,
 }: {
   detail: ArtifactDetail;
   query: Record<string, string>;
+  mediaEnabled?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
   const model = useMemo(() => buildArtifactViewModel(detail), [detail]);
@@ -96,6 +98,7 @@ export function ArtifactSheet({
 
       const threshold = Math.round(window.innerHeight * 0.36);
       const nearBottom =
+        window.scrollY > 40 &&
         window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
 
       let chosen: SectionKey = "text";
@@ -200,7 +203,18 @@ export function ArtifactSheet({
             <h1 className="art-broadsheet__headline">{model.headline}</h1>
 
             <div className="art-broadsheet__meta-rail">
-              <p className="art-broadsheet__meta">{metaLeft}</p>
+              <p className="art-broadsheet__meta">
+                {displayAuthor &&
+                  (model.legacyPersonId ? (
+                    <Link href={`/person/${model.legacyPersonId}`} className="art-broadsheet__author-link">
+                      {displayAuthor.toUpperCase()}
+                    </Link>
+                  ) : (
+                    <span>{displayAuthor.toUpperCase()}</span>
+                  ))}
+                {displayAuthor && model.savedDateUpper && <span aria-hidden="true"> · </span>}
+                {model.savedDateUpper && <span>{model.savedDateUpper}</span>}
+              </p>
               {model.sourceUrl && (
                 <a
                   href={model.sourceUrl}
@@ -220,8 +234,8 @@ export function ArtifactSheet({
             </p>
           )}
 
-          {/* Full-bleed 1-bit dithered visual plate with Loupe color inspect (omitted cleanly if text-only) */}
-          <ArtifactMediaPlate snapshotIds={snapshotIds} alt={model.headline} />
+          {/* Full-bleed 1-bit dithered visual plate with Loupe color inspect (omitted cleanly if media disabled or text-only) */}
+          <ArtifactMediaPlate snapshotIds={snapshotIds} alt={model.headline} enabled={mediaEnabled} />
 
           {/* Clean ~68ch reading prose with dashed cobalt links & #FFD43B matched passage wash */}
           <div className="art-prose">
@@ -262,6 +276,59 @@ export function ArtifactSheet({
                 No stored artifact text is available. Inspect its original captures in the ledger
                 below.
               </p>
+            )}
+
+            {model.extractedMedia.length > 0 && (
+              <div className="art-extracted" aria-label="Extracted slides and visual context">
+                {model.extractedMedia.map((section) => (
+                  <section
+                    key={section.id}
+                    className={`art-extracted-card art-extracted-card--${section.truthLayer}`}
+                  >
+                    <div className="art-extracted-card__head">
+                      <p className="art-extracted-card__eyebrow">{section.eyebrow}</p>
+                      <h2 className="art-extracted-card__title">{section.title}</h2>
+                    </div>
+
+                    {section.summary && <p className="art-extracted-card__summary">{section.summary}</p>}
+
+                    {section.keyPoints.length > 0 && (
+                      <ul className="art-extracted-card__points">
+                        {section.keyPoints.map((pt, idx) => (
+                          <li key={idx}>{pt}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {section.slides.length > 0 && (
+                      <details className="art-extracted-slides" open={section.slides.length <= 3}>
+                        <summary className="art-extracted-slides__summary">
+                          {section.slides.length === 1
+                            ? "Inspect extracted slide text"
+                            : `Inspect ${section.slides.length} extracted slides`}
+                        </summary>
+                        <ol className="art-extracted-slides__list">
+                          {section.slides.map((slide, idx) => (
+                            <li key={idx} className="art-extracted-slides__item">
+                              <span className="art-extracted-slides__label">{slide.label}</span>
+                              <p className="art-extracted-slides__text">{slide.text}</p>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
+
+                    {section.extractedText && (
+                      <details className="art-extracted-slides">
+                        <summary className="art-extracted-slides__summary">
+                          Inspect extracted text in media
+                        </summary>
+                        <p className="art-extracted-slides__text">{section.extractedText}</p>
+                      </details>
+                    )}
+                  </section>
+                ))}
+              </div>
             )}
 
             {offsetHref && (

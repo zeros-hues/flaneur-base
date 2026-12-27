@@ -30,6 +30,14 @@ const origin = new URL(process.env.FLANEUR_CAPTURE_APP_URL || await appUrl()).or
 async function writeStatic() {
   const manifest = JSON.parse(await readFile(`${dir}manifest.json`, "utf8"));
   manifest.host_permissions = [`${origin}/*`];
+  manifest.content_scripts = [
+    ...(manifest.content_scripts ?? []),
+    {
+      matches: [`${origin}/*`],
+      js: ["presence.js"],
+      run_at: "document_start",
+    },
+  ];
   await mkdir(outdir, { recursive: true });
   await writeFile(`${outdir}/manifest.json`, JSON.stringify(manifest, null, 2));
   await copyFile(`${dir}options.html`, `${outdir}/options.html`);
@@ -49,6 +57,7 @@ const builds = [
   { ...shared, entryPoints: { web: `${dir}content/web.ts` }, format: "iife" },
   // Content scripts cannot be ES modules.
   { ...shared, entryPoints: { content: `${dir}content/index.ts` }, format: "iife" },
+  { ...shared, entryPoints: { presence: `${dir}content/presence.ts` }, format: "iife" },
   { ...shared, entryPoints: { background: `${dir}background.ts` }, format: "esm" },
   { ...shared, entryPoints: { options: `${dir}options.ts` }, format: "iife" },
 ];

@@ -32,7 +32,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: MOTION_BOOT_SCRIPT }} />
       </head>
       <body suppressHydrationWarning>
-        <div className="grain" aria-hidden="true" />
         <Nav />
         {children}
       </body>

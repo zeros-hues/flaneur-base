@@ -538,7 +538,7 @@ export function Walk() {
             <p className="walk-start__eyebrow">FL-02 · DAILY RESURFACING RITUAL</p>
             <h1 className="walk-start__title">A finite walk of three stops.</h1>
             <p className="walk-start__intro">
-              Three quiet echoes drawn from your saved trail—never an infinite feed. Once opened,
+              Three quiet echoes drawn from your saved trail, never an infinite feed. Once opened,
               today&apos;s walk stays fixed so you can sit with what resurfaces.
             </p>
 
@@ -675,7 +675,7 @@ export function Walk() {
                     className="walk-jot-editor__input"
                     value={jotDraft}
                     onChange={(event) => setJotDraft(event.target.value)}
-                    placeholder="Jot a fresh thought — Enter to save, Esc to cancel…"
+                    placeholder="Jot a fresh thought (Enter to save, Esc to cancel)…"
                     maxLength={1000}
                     disabled={jotBusy}
                     aria-label="Jot a new thought"

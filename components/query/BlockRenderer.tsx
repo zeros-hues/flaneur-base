@@ -87,7 +87,7 @@ function ArchivalSlipCard({
   onHover: () => void;
   onSelect: () => void;
 }) {
-  const staggerMs = index * 55;
+  const staggerMs = index * 40;
   const ordinal = String(index + 1).padStart(2, "0");
   const noteSegments = useMemo(
     () => (slip.reason ? highlightQuerySegments(slip.reason, query) : []),
@@ -215,6 +215,21 @@ export function BlockRenderer({
 
   const panelRef = useRef<HTMLElement>(null);
   const pulseTimerRef = useRef<number | null>(null);
+  const hoverArmedRef = useRef(false);
+
+  // Always lock Slip 01 on fresh query results and arm hover-scrubbing only after genuine pointer movement
+  // so a stationary cursor sitting under Slip 02 during the FLIP glide never steals initial focus.
+  useEffect(() => {
+    setActiveSlipId(dossier.slips[0]?.id ?? null);
+    hoverArmedRef.current = false;
+    const arm = () => {
+      hoverArmedRef.current = true;
+    };
+    window.addEventListener("pointermove", arm, { once: true, passive: true });
+    return () => {
+      window.removeEventListener("pointermove", arm);
+    };
+  }, [query, dossier.slips]);
 
   useEffect(() => {
     return () => {
@@ -525,7 +540,9 @@ export function BlockRenderer({
                   isActive={resolvedActiveId === slip.id}
                   isDimmed={isDimmed}
                   isPulsing={pulsingSlipId === slip.id}
-                  onHover={() => lockSlip(slip.id, false)}
+                  onHover={() => {
+                    if (hoverArmedRef.current) lockSlip(slip.id, false);
+                  }}
                   onSelect={() => lockSlip(slip.id, true)}
                 />
               );

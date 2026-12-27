@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type KeyboardEvent } from "react";
 import { playHankoThud } from "@/lib/audio/hanko";
+import { personCompletenessSlipLabel } from "@/lib/memory/completeness";
 import type { DormantMatchItem } from "@/lib/query/blocks";
 import { HankoSeal } from "./ArchivalStamps";
 
@@ -105,7 +106,7 @@ export function DormantWhisperBand({
             FROM YOUR DORMANT ARCHIVE ({matches.length})
           </h2>
           <p className="dormant-band__hint">
-            Imported background records — outside your stamped trail until you stamp one.
+            Imported background records, outside your stamped trail until you stamp one.
           </p>
         </div>
         <button
@@ -153,6 +154,16 @@ export function DormantWhisperBand({
 
                   <p className="dormant-slip__meta">
                     <span>{item.kind === "person" ? "DORMANT CONNECTION" : "SAVED POST"}</span>
+                    {item.kind === "person" &&
+                      item.completenessState &&
+                      personCompletenessSlipLabel(item.completenessState) && (
+                        <>
+                          <span className="dormant-slip__dot" aria-hidden="true">
+                            ·
+                          </span>
+                          <span>{personCompletenessSlipLabel(item.completenessState)}</span>
+                        </>
+                      )}
                     {item.subtitle && (
                       <>
                         <span className="dormant-slip__dot" aria-hidden="true">
@@ -173,7 +184,7 @@ export function DormantWhisperBand({
                           value={noteDraft}
                           onChange={(e) => setNoteDraft(e.target.value)}
                           onKeyDown={(e) => onNoteKeyDown(e, item)}
-                          placeholder="Optional — why does this matter now?"
+                          placeholder="Optional: why does this matter now?"
                           aria-label={`Optional note for ${item.label}`}
                           maxLength={4000}
                           autoFocus

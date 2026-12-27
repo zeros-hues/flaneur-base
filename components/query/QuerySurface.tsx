@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -11,10 +12,35 @@ import {
 import { playHankoThud } from "@/lib/audio/hanko";
 import { useReducedMotion } from "@/lib/prefs";
 import type { QueryResponse } from "@/lib/query/blocks";
-import { ArchiveStamp, HankoSeal } from "./ArchivalStamps";
+import {
+  ArchiveStamp,
+  CarteFolioStamp,
+  ExemplaireStamp,
+  ParisPostmarkStamp,
+  StreetFolioStamp,
+} from "./ArchivalStamps";
 import { BlockRenderer, EmptyText } from "./BlockRenderer";
-import { CyanotypeMapBloom } from "./CyanotypeMapBloom";
+import { StreetArchivalMap } from "./StreetArchivalMap";
 import "./query.css";
+
+export interface StreetDeskStats {
+  stampedArtifacts: number;
+  stampedPeople: number;
+  dormantTotal: number;
+  linkedVoices: number;
+}
+
+const THINKING_STAGES = [
+  "Searching embeddings...",
+  "Reading visual notes...",
+  "Assembling dossier...",
+] as const;
+
+const SUGGESTED_QUERIES = [
+  "how AI is changing interviews and hiring",
+  "brand identity and visual redesigns",
+  "career mistakes I wish I knew earlier",
+] as const;
 
 type State =
   | { phase: "idle" }
@@ -22,13 +48,16 @@ type State =
   | { phase: "done"; text: string; response: QueryResponse }
   | { phase: "failed"; text: string };
 
-export function QuerySurface() {
+export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats | null }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [state, setState] = useState<State>({ phase: "idle" });
   const [run, setRun] = useState(0);
   const [focused, setFocused] = useState(false);
-  const [stampPressed, setStampPressed] = useState(false);
-  const [headlineLeaving, setHeadlineLeaving] = useState(false);
+  const [flStampPressed, setFlStampPressed] = useState(false);
+  const [archiveStampPressed, setArchiveStampPressed] = useState(false);
+  const [leavingIdle, setLeavingIdle] = useState(false);
+  const [thinkingStage, setThinkingStage] = useState(0);
 
   const latest = useRef(0);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -36,19 +65,36 @@ export function QuerySurface() {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const flipFromTop = useRef<number | null>(null);
   const stampTimer = useRef<number | null>(null);
+  const archiveTimer = useRef<number | null>(null);
   const submitTimer = useRef<number | null>(null);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     return () => {
       if (stampTimer.current !== null) window.clearTimeout(stampTimer.current);
+      if (archiveTimer.current !== null) window.clearTimeout(archiveTimer.current);
       if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
     };
   }, []);
 
-  const isIdle = state.phase === "idle";
+  useEffect(() => {
+    if (state.phase !== "thinking") {
+      setThinkingStage(0);
+      return;
+    }
+    setThinkingStage(0);
+    const t1 = window.setTimeout(() => setThinkingStage(1), 900);
+    const t2 = window.setTimeout(() => setThinkingStage(2), 2200);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [state.phase, run]);
 
-  // Shared-element FLIP transform glide (380ms) from centered Idle into top Query Register.
+  const isIdle = state.phase === "idle";
+  const isTyping = isIdle && query.length > 0;
+
+  // Shared-element FLIP glide (380ms, cubic-bezier(0.22, 1, 0.36, 1)) from centered idle into docked header.
   useLayoutEffect(() => {
     const el = formRef.current;
     const prevTop = flipFromTop.current;
@@ -62,10 +108,10 @@ export function QuerySurface() {
     if (Math.abs(deltaY) < 4) return;
 
     el.style.transition = "none";
-    el.style.transform = `translateY(${deltaY}px)`;
+    el.style.transform = `translate3d(0, ${deltaY}px, 0)`;
     void el.offsetHeight;
-    el.style.transition = "transform 380ms cubic-bezier(0.19, 1, 0.22, 1)";
-    el.style.transform = "translateY(0)";
+    el.style.transition = "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)";
+    el.style.transform = "translate3d(0, 0, 0)";
 
     const clearTimer = window.setTimeout(() => {
       if (formRef.current) {
@@ -88,7 +134,6 @@ export function QuerySurface() {
       const body = (await response.json()) as QueryResponse;
       if (id === latest.current) {
         setState({ phase: "done", text, response: body });
-        // Release focus from query input once results arrive so ↑/↓ and J/K scrub immediately
         fieldRef.current?.blur();
       }
     } catch {
@@ -96,6 +141,24 @@ export function QuerySurface() {
         setState({ phase: "failed", text });
       }
     }
+  }
+
+  function triggerFlStamp() {
+    playHankoThud();
+    setFlStampPressed(true);
+    if (stampTimer.current !== null) window.clearTimeout(stampTimer.current);
+    stampTimer.current = window.setTimeout(() => setFlStampPressed(false), 120);
+    fieldRef.current?.focus();
+  }
+
+  function triggerArchiveStamp() {
+    playHankoThud();
+    setArchiveStampPressed(true);
+    if (archiveTimer.current !== null) window.clearTimeout(archiveTimer.current);
+    archiveTimer.current = window.setTimeout(() => {
+      setArchiveStampPressed(false);
+      router.push("/atlas");
+    }, 110);
   }
 
   function submitText(raw: string) {
@@ -106,26 +169,25 @@ export function QuerySurface() {
     const id = ++latest.current;
     setRun(id);
 
-    // Tactile FL / 01 hanko stamp press (140ms) + optional 180Hz dry-ink Web Audio thud.
     playHankoThud();
-    setStampPressed(true);
+    setFlStampPressed(true);
     if (stampTimer.current !== null) window.clearTimeout(stampTimer.current);
-    stampTimer.current = window.setTimeout(() => setStampPressed(false), 160);
+    stampTimer.current = window.setTimeout(() => setFlStampPressed(false), 120);
 
     if (isIdle && !reducedMotion) {
-      setHeadlineLeaving(true);
+      setLeavingIdle(true);
       if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
       submitTimer.current = window.setTimeout(() => {
         if (id !== latest.current) return;
         if (formRef.current) {
           flipFromTop.current = formRef.current.getBoundingClientRect().top;
         }
-        setHeadlineLeaving(false);
+        setLeavingIdle(false);
         setState({ phase: "thinking", text });
         void executeQuery(text, id);
-      }, 150);
+      }, 200);
     } else {
-      setHeadlineLeaving(false);
+      setLeavingIdle(false);
       setState({ phase: "thinking", text });
       void executeQuery(text, id);
     }
@@ -139,7 +201,7 @@ export function QuerySurface() {
   function clearToIdle() {
     latest.current++;
     if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
-    setHeadlineLeaving(false);
+    setLeavingIdle(false);
     setQuery("");
     setState({ phase: "idle" });
   }
@@ -154,7 +216,6 @@ export function QuerySurface() {
     }
   }
 
-  const typingIntensity = isIdle ? Math.min(1, query.trim().length / 24) : 0;
   const routed = state.phase === "done" ? state.response.routed_json : null;
 
   return (
@@ -163,14 +224,30 @@ export function QuerySurface() {
       data-phase={state.phase}
       data-idle={isIdle ? "" : undefined}
       data-focused={focused ? "" : undefined}
+      data-typing={isTyping ? "" : undefined}
     >
+      {/* Full-Viewport Dual-Layer Parisian Architectural Map (Idle only) */}
+      {isIdle && (
+        <StreetArchivalMap focused={focused} typing={isTyping} leaving={leavingIdle} />
+      )}
+
+      {/* Subtle Peripheral Archival Stamps tucked into map-margin dead-zones (desktop only) */}
+      {isIdle && (
+        <div
+          className={`street-peri-stamps${leavingIdle ? " street-peri-stamps--leaving" : ""}`}
+          aria-hidden="true"
+        >
+          <ParisPostmarkStamp />
+          <CarteFolioStamp />
+          <ExemplaireStamp />
+        </div>
+      )}
+
       <div ref={stageRef} className={isIdle ? "street-idle-wrap" : "street-active-stage"}>
         <section className="street-inquiry" aria-label="Inquiry">
-          {isIdle && <CyanotypeMapBloom typingIntensity={typingIntensity} />}
-
           {isIdle && (
-            <h1 className={`street-headline${headlineLeaving ? " street-headline--leaving" : ""}`}>
-              What are you trying to place?
+            <h1 className={`street-headline${leavingIdle ? " street-headline--leaving" : ""}`}>
+              Search your memory.
             </h1>
           )}
 
@@ -196,10 +273,10 @@ export function QuerySurface() {
                 onKeyDown={onKeyDown}
                 placeholder={
                   isIdle
-                    ? 'Ask your saved trail — e.g. "who was that mechanical engineer who moved into AI?"'
-                    : "Ask your saved trail…"
+                    ? "A name, a post, or a half-remembered idea..."
+                    : "Search your memory..."
                 }
-                aria-label="Ask your saved trail"
+                aria-label="Search your memory"
                 aria-busy={state.phase === "thinking"}
                 spellCheck={false}
                 autoComplete="off"
@@ -225,24 +302,72 @@ export function QuerySurface() {
                   </button>
                 </div>
               )}
+
+              {/* Sunlit Yellow (#FFD43B) bottom-left accent bar: resting short tick -> full draw on focus */}
+              <div
+                className={`street-search__rule${!isIdle || focused || query.length > 0 ? " street-search__rule--full" : ""}`}
+                aria-hidden="true"
+              />
             </div>
 
-            <div
-              className={`street-search__rule${!isIdle || focused || query.length > 0 ? " street-search__rule--full" : ""}`}
-              aria-hidden="true"
-            />
-
             {state.phase === "thinking" && (
-              <p className="street-thinking" role="status" aria-live="polite">
-                tracing your trail…
-              </p>
+              <div className="street-thinking-ledger" role="status" aria-live="polite">
+                <div className="street-thinking-rule" aria-hidden="true" />
+                <p className="street-thinking">
+                  <span key={thinkingStage} className="street-thinking__stage">
+                    {THINKING_STAGES[thinkingStage]}
+                  </span>
+                </p>
+              </div>
             )}
           </form>
 
           {isIdle && (
-            <div className="street-stamps" aria-hidden="true">
-              <HankoSeal pressed={stampPressed} size={44} className="street-stamps__hanko" />
-              <ArchiveStamp className="street-stamps__archive" />
+            <div className={`street-idle-meta${leavingIdle ? " street-idle-meta--leaving" : ""}`}>
+              {deskStats && (deskStats.stampedArtifacts > 0 || deskStats.stampedPeople > 0) && (
+                <p className="street-idle-pulse">
+                  <span>{deskStats.stampedArtifacts.toLocaleString("en-US")} SAVED POSTS</span>
+                  {deskStats.linkedVoices > 0 && (
+                    <>
+                      <span className="street-idle-pulse__dot" aria-hidden="true">·</span>
+                      <span>{deskStats.linkedVoices.toLocaleString("en-US")} VOICES</span>
+                    </>
+                  )}
+                  {deskStats.dormantTotal > 0 && (
+                    <>
+                      <span className="street-idle-pulse__dot" aria-hidden="true">·</span>
+                      <span>{deskStats.dormantTotal.toLocaleString("en-US")} SUBSTRATUM</span>
+                    </>
+                  )}
+                </p>
+              )}
+
+              <div className="street-stamps-inline">
+                <StreetFolioStamp pressed={flStampPressed} onClick={triggerFlStamp} />
+                <ArchiveStamp pressed={archiveStampPressed} onClick={triggerArchiveStamp} />
+              </div>
+
+              <div className="street-try-asking" aria-label="Suggested queries">
+                <p className="street-try-asking__label">TRY ASKING</p>
+                <p className="street-try-asking__list">
+                  {SUGGESTED_QUERIES.map((prompt, index) => (
+                    <span key={prompt} className="street-try-asking__item">
+                      {index > 0 && (
+                        <span className="street-try-asking__dot" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="street-try-asking__btn"
+                        onClick={() => submitText(prompt)}
+                      >
+                        {prompt}
+                      </button>
+                    </span>
+                  ))}
+                </p>
+              </div>
             </div>
           )}
         </section>
@@ -262,13 +387,9 @@ export function QuerySurface() {
                 query={state.text}
                 blocks={state.response.blocks}
                 dormantMatches={state.response.dormant_matches ?? []}
+                save={routed ? { text: state.text, routed } : null}
                 stageRef={stageRef}
                 onClearToIdle={clearToIdle}
-                save={
-                  routed && state.response.blocks.some((b) => b.type === "people")
-                    ? { text: state.text, routed }
-                    : null
-                }
               />
             )}
           </div>

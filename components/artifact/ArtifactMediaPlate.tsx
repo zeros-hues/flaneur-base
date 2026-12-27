@@ -17,8 +17,10 @@ interface ResolvedMedia {
 }
 
 const artifactMediaCache = new Map<string, ResolvedMedia | null>();
+let artifactMediaDisabled = false;
 
 async function resolveFirstSnapshotMedia(snapshotIds: string[]): Promise<ResolvedMedia | null> {
+  if (artifactMediaDisabled) return null;
   const key = snapshotIds.join(",");
   if (!key) return null;
   if (artifactMediaCache.has(key)) return artifactMediaCache.get(key) ?? null;
@@ -29,6 +31,11 @@ async function resolveFirstSnapshotMedia(snapshotIds: string[]): Promise<Resolve
         credentials: "same-origin",
         cache: "no-store",
       });
+      if (response.status === 503) {
+        artifactMediaDisabled = true;
+        artifactMediaCache.set(key, null);
+        return null;
+      }
       if (!response.ok) continue;
       const payload = (await response.json()) as {
         items?: Array<{ originalPath?: string | null; state?: string; mediaType?: string | null }>;
@@ -98,9 +105,11 @@ function applyBayerDither(source: HTMLCanvasElement, target: HTMLCanvasElement, 
 export function ArtifactMediaPlate({
   snapshotIds,
   alt,
+  enabled = true,
 }: {
   snapshotIds: string[];
   alt: string;
+  enabled?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
   const [media, setMedia] = useState<ResolvedMedia | null>(null);
@@ -110,7 +119,7 @@ export function ArtifactMediaPlate({
   const [dimensions, setDimensions] = useState<{ w: number; h: number }>({ w: 720, h: 380 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const idsKey = snapshotIds.join(",");
+  const idsKey = enabled ? snapshotIds.join(",") : "";
 
   useEffect(() => {
     let alive = true;

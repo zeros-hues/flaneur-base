@@ -29,6 +29,7 @@ export async function loadPerson(id: string) {
       location: person.location,
       photoUrl: person.photoUrl,
       firstCapturedAt: person.firstCapturedAt,
+      lastProfileSyncAt: person.lastProfileSyncAt,
       synthesis: person.synthesis,
       profileUrl: person.profileUrl,
       archivedAt: objectRef.archivedAt,
@@ -46,7 +47,7 @@ export async function loadPerson(id: string) {
     );
   if (!p) return null;
 
-  const [notes, roles, schools, authoredNotes, specimenRows, synthesisRows] = await Promise.all([
+  const [notes, roles, schools, authoredNotes, specimenRows, synthesisRows, signalCounts] = await Promise.all([
     db.select({ id: note.id, body: note.body }).from(note).where(eq(note.personId, id)).orderBy(desc(note.createdAt)),
     db
       .select({
@@ -102,6 +103,21 @@ export async function loadPerson(id: string) {
       order by o.recorded_at desc
       limit 1
     `.catch(() => []),
+    directSql<{ skillCount: number; hasProfileSnapshot: boolean; linkedArtifactCount: number }[]>`
+      select
+        (select count(*)::int from public.skill s where s.person_id = ${id}) as "skillCount",
+        exists(select 1 from public.snapshot sn where sn.person_id = ${id} and sn.capture_type = 'profile') as "hasProfileSnapshot",
+        (
+          select count(*)::int from public.artifact a
+          join public.object_ref ar on ar.id = a.id and ar.archived_at is null
+          where a.person_id = ${id}
+             or exists(
+               select 1 from public.relationship rel
+               where rel.from_object_id = a.id and rel.to_object_id = ${id}
+                 and rel.predicate = 'authored_by' and rel.state = 'active'
+             )
+        ) as "linkedArtifactCount"
+    `.catch(() => [{ skillCount: 0, hasProfileSnapshot: false, linkedArtifactCount: 0 }]),
   ]);
 
   let holisticSynthesis: LoadedPersonSynthesis | null = null;
@@ -129,6 +145,9 @@ export async function loadPerson(id: string) {
     attentionTier: (p.attentionTier === "dormant" ? "dormant" : "stamped") as "stamped" | "dormant",
     specimenSnapshotId: specimenRows[0]?.snapshotId ?? null,
     holisticSynthesis,
+    skillCount: signalCounts[0]?.skillCount ?? 0,
+    hasProfileSnapshot: signalCounts[0]?.hasProfileSnapshot ?? false,
+    linkedArtifactCount: signalCounts[0]?.linkedArtifactCount ?? 0,
     notes,
     roles,
     schools,

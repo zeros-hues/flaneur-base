@@ -155,7 +155,7 @@ export function AtlasView({ model }: { model: AtlasModel }) {
                 Your map of ideas and people is still taking shape.
               </h1>
               <p className="atlas-empty__copy">
-                Save people and artifacts that catch your eye — thematic quartiers appear here
+                Save people and artifacts that catch your eye. Thematic quartiers appear here
                 automatically as your stamped trail grows.
               </p>
               <div className="atlas-empty__actions">
@@ -189,8 +189,9 @@ export function AtlasView({ model }: { model: AtlasModel }) {
                   activeQuartier?.id === from.id || activeQuartier?.id === to.id;
                 return (
                   <path
-                    key={`${bridge.fromId}-${bridge.toId}`}
+                    key={`${bridge.fromId}-${bridge.toId}-${isConnected ? activeQuartier?.id : "idle"}`}
                     d={bridgePath(from, to)}
+                    pathLength={100}
                     className={`atlas-bridge${isConnected ? " atlas-bridge--active" : ""}`}
                   />
                 );
@@ -247,7 +248,7 @@ export function AtlasView({ model }: { model: AtlasModel }) {
           {/* Right (~38%): Sticky QUARTIER DOSSIER Inspector */}
           <aside className="atlas-dossier" aria-label="Quartier dossier">
             {activeQuartier ? (
-              <div className="atlas-dossier__inner">
+              <div key={activeQuartier.id} className="atlas-dossier__inner">
                 <header className="atlas-dossier__head">
                   <span className="atlas-dossier__code">
                     QUARTIER DOSSIER // {activeQuartier.code}

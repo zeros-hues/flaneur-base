@@ -46,16 +46,16 @@ export interface ScoringConfig {
 
 export const SCORING_CONFIG: ScoringConfig = {
   weights: {
-    semantic: 0.60,
-    lexical: 0.25,
-    userSalience: 0.15,
-    conceptBoost: 0.10,
+    semantic: 0.72,
+    lexical: 0.18,
+    userSalience: 0.06,
+    conceptBoost: 0.06,
   },
   floors: {
-    minSemanticFloor: 0.50,
-    conceptMatchFloor: 0.80,
-    minQualificationScore: 0.40,
-    weakSemanticFloor: 0.67,
+    minSemanticFloor: 0.55,
+    conceptMatchFloor: 0.86,
+    minQualificationScore: 0.43,
+    weakSemanticFloor: 0.60,
     weakLexicalFloor: 0.15,
   },
   diversity: {

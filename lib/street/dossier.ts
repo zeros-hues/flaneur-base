@@ -7,6 +7,7 @@ import type { Block, MarginItem } from "@/lib/query/blocks";
 import type { MemoryBlock, MemoryItem } from "@/lib/query/memory";
 import type { DiscoveredPattern } from "@/lib/retrieval/pattern-types";
 import type { Coverage, EmptyReason, SearchHit } from "@/lib/search/types";
+import { humanizeTagLabel } from "@/lib/text/humanize-tag";
 
 export type StreetFilterKind = "all" | "people" | "artifacts";
 
@@ -315,6 +316,7 @@ function humanSourceType(domain: string | null, kind: "artifact" | "person" | "e
 export function sanitizePostHeading(raw: string, fallbackAuthor?: string | null): string {
   let s = scrubText(raw)
     .replace(/^\(\d+\+?\)\s*/g, "")
+    .replace(/^[—–-]+\s*/g, "")
     .replace(/^(?:feed\s+post|post\s+by|shared\s+by)\s+/i, "")
     .replace(/\s*(?:\||—|–|-)\s*(?:linkedin|twitter|x|medium|substack|youtube)\s*$/i, "")
     .replace(/(\w)\s*&(\w)/g, "$1 & $2")
@@ -371,8 +373,12 @@ export function sanitizePostHeading(raw: string, fallbackAuthor?: string | null)
 
   let candidate = lines[0] ?? s;
 
-  // Trim trailing scraped CTA noise like "Visit my..." / "See more"
+  // Trim trailing scraped CTA noise like "Visit my..." / "See more" and redundant trailing " · Author Name"
   candidate = candidate.replace(/\s+(?:visit\s+my\b.*|see\s+more\b.*|\.{3,}\s*more)$/i, "").trim();
+  if (fallbackAuthor && fallbackAuthor.length >= 3) {
+    const escapedAuthor = fallbackAuthor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    candidate = candidate.replace(new RegExp(`\\s*[·•|—–-]\\s*${escapedAuthor}\\s*$`, "i"), "").trim();
+  }
 
   return truncateEditorial(candidate, 108);
 }
@@ -470,6 +476,14 @@ const GENERIC_RETRIEVAL_HEADLINES = new Set([
   "lexical match",
 ]);
 
+function formatIsoHumanDateUpper(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return null;
+  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  return `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
 function slipFromMemoryItem(item: MemoryItem, index: number): {
   slip: StreetSlip;
   layers: { user: number; source: number; extracted: number; inferred: number };
@@ -489,21 +503,37 @@ function slipFromMemoryItem(item: MemoryItem, index: number): {
     item.evidence.map((e) => e.provenance?.snapshotId).find((s): s is string => Boolean(s)) ?? undefined;
   const domain = domainFromUrl(sourceUrl ?? undefined);
 
-  const authorParsed = parseAuthorMeta(item.label || "");
+  // Author resolution:
+  // - For people, parse item.label (person.name).
+  // - For artifacts, use real author metadata (`item.author`, backed by person.name / author_headline_snapshot)
+  //   and NEVER mistake the opening sentence of `body_text` (`item.label`) for an author name.
+  const authorSource =
+    item.kind === "person"
+      ? item.label || ""
+      : item.author && item.author.trim().length > 0
+        ? item.author
+        : "";
+  const authorParsed = authorSource ? parseAuthorMeta(authorSource) : { name: "", role: null };
   const who =
     item.kind === "person"
       ? authorParsed.name || item.label
-      : authorParsed.name && authorParsed.name.length <= 36 && !authorParsed.name.includes("http")
+      : authorParsed.name && !authorParsed.name.includes("http")
         ? authorParsed.name
         : domain ?? "Saved Trail";
   const whoContext =
     authorParsed.role ?? (domain && domain.toLowerCase() !== who.toLowerCase() ? domain : null);
 
-  // Actual post/artifact heading — NEVER substitute user capture note when a source/label exists.
+  // Actual post/artifact heading — prefer the crisp opening of the post (`item.label`) over a
+  // mid-sentence excerpt slice when `sourceEv.text` begins mid-sentence or with a stray dash.
+  const sourceTextClean = sourceEv?.text?.trim() ?? "";
+  const sourceStartsMidSentence =
+    sourceTextClean.length > 0 && /^[a-z—–\-,.;:)]/.test(sourceTextClean);
   const rawHeadingSource =
     item.kind === "person"
       ? item.label
-      : sourceEv?.text ?? inferredEv?.text ?? item.label ?? userEv?.text ?? "";
+      : sourceStartsMidSentence && item.label && !item.label.startsWith("http")
+        ? item.label
+        : sourceTextClean || inferredEv?.text || item.label || userEv?.text || "";
   const headline = sanitizePostHeading(rawHeadingSource, who) || sanitizePostHeading(item.label) || item.label;
 
   // Separate user capture note (reason_for_noticing)
@@ -519,7 +549,8 @@ function slipFromMemoryItem(item: MemoryItem, index: number): {
   const reason = reasonRaw ? truncateEditorial(scrubText(reasonRaw), 140) : null;
 
   // Attribution rail: WHO · TYPE · DATE (only include real parts)
-  const embeddedDate = extractEmbeddedDate(sourceEv?.text ?? item.label);
+  const embeddedDate =
+    formatIsoHumanDateUpper(item.publishedAt) ?? extractEmbeddedDate(sourceEv?.text ?? item.label);
   const metaParts: string[] = [];
   if (who && who.toLowerCase() !== headline.toLowerCase()) {
     metaParts.push(who.toUpperCase());
@@ -539,23 +570,27 @@ function slipFromMemoryItem(item: MemoryItem, index: number): {
     people.push({ id: item.id, name: who, href: `/person/${item.id}` });
   }
   if (item.retrievalReason?.conceptBridge) {
-    tags.push(item.retrievalReason.conceptBridge);
-    clusters.push({ label: item.retrievalReason.conceptBridge });
+    const cleanBridge = humanizeTagLabel(item.retrievalReason.conceptBridge) || item.retrievalReason.conceptBridge;
+    tags.push(cleanBridge);
+    clusters.push({ label: cleanBridge });
   }
   for (const ev of item.evidence) {
     const rel = ev.provenance?.relationship;
     if (rel && rel.predicate === "associated_with_concept") {
-      tags.push(rel.conceptLabel);
-      clusters.push({ label: rel.conceptLabel, href: `/concept/${rel.conceptId}` });
+      const cleanLabel = humanizeTagLabel(rel.conceptLabel) || rel.conceptLabel;
+      tags.push(cleanLabel);
+      clusters.push({ label: cleanLabel, href: `/concept/${rel.conceptId}` });
     } else if (rel && "organisationId" in rel) {
       tags.push(rel.organisationLabel);
       clusters.push({ label: rel.organisationLabel });
     }
     const traj = ev.provenance?.trajectory;
     if (traj) {
-      tags.push(`${traj.from.label} → ${traj.to.label}`);
-      clusters.push({ label: traj.from.label, href: `/concept/${traj.from.id}` });
-      clusters.push({ label: traj.to.label, href: `/concept/${traj.to.id}` });
+      const fromClean = humanizeTagLabel(traj.from.label) || traj.from.label;
+      const toClean = humanizeTagLabel(traj.to.label) || traj.to.label;
+      tags.push(`${fromClean} → ${toClean}`);
+      clusters.push({ label: fromClean, href: `/concept/${traj.from.id}` });
+      clusters.push({ label: toClean, href: `/concept/${traj.to.id}` });
     }
   }
 

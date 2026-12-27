@@ -1,4 +1,5 @@
 // Step 2: the answer prompt, and parsing the citations the model appends.
+import { personCompletenessPromptLabel } from "@/lib/memory/completeness";
 import { formatMonth } from "@/lib/views/format";
 import type { Retrieved } from "./retrieve";
 
@@ -6,8 +7,9 @@ import type { Retrieved } from "./retrieve";
 const MAX_DOC_CHARS = 2000;
 
 export const SYSTEM_PROMPT = `You are answering a question using only the documents provided.
-Each document is labelled with its author, capture date, and truth layer.
+Each document is labelled with its author, capture date, truth layer, and data coverage.
 Profile summaries are generated inference, not captured source quotations. Clearly label any interpretation based on them.
+When a document is labelled as headline only, identity stub only, or captured posts only, explicitly note that the full profile is not yet captured and do not extrapolate roles, skills, or career pivots beyond what is written.
 Answer in 2-4 sentences, directly and plainly.
 After your answer, list the sources you drew on as:
 [Author name, approximate date]
@@ -26,11 +28,18 @@ export function userMessage(question: string, docs: Retrieved[]): string {
   docs.forEach((d, i) => byPerson.set(d.personId, [...(byPerson.get(d.personId) ?? []), i + 1]));
 
   const documents = docs.map((d, i) => {
-    const kind = d.kind === "post" ? "captured post text (extracted)" : "generated profile summary (inferred)";
+    const coverageNote =
+      d.completenessState && d.completenessState !== "full_profile"
+        ? `; coverage: ${personCompletenessPromptLabel(d.completenessState)}`
+        : "";
+    const kind =
+      d.kind === "post"
+        ? `captured post text (extracted${coverageNote})`
+        : `generated profile summary (inferred${coverageNote})`;
     const others = (byPerson.get(d.personId) ?? []).filter((n) => n !== i + 1);
     const same = others.length ? ` (same person as document${others.length > 1 ? "s" : ""} ${others.join(", ")})` : "";
     const text = d.text.length > MAX_DOC_CHARS ? `${d.text.slice(0, MAX_DOC_CHARS)}…` : d.text;
-    return `${i + 1}. ${d.personName}, ${formatMonth(d.capturedAt)} — ${kind}${same}\n"""\n${text.trim()}\n"""`;
+    return `${i + 1}. ${d.personName}, ${formatMonth(d.capturedAt)} | ${kind}${same}\n"""\n${text.trim()}\n"""`;
   });
 
   return `Question: ${question}\nDocuments:\n${documents.join("\n\n")}`;

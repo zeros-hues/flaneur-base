@@ -38,6 +38,7 @@ export default async function SettingsPage({
       initialActiveJobs={dashboard.activeJobs}
       initialImportHistory={dashboard.history}
       initialArchiveCounts={dashboard.counts}
+      initialHydrationQueue={dashboard.hydrationQueue}
     />
   );
 }

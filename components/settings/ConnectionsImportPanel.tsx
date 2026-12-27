@@ -245,7 +245,7 @@ export function ConnectionsImportPanel({
       <p className="import-panel__note">
         {mode === "connections" ? (
           <>
-            Imported LinkedIn connections enter the <strong>Dormant Substratum</strong> — searchable
+            Imported LinkedIn connections enter the <strong>Dormant Substratum</strong>, searchable
             on demand from The Street without flooding your stamped trail, The Walk, or Atlas.
           </>
         ) : (

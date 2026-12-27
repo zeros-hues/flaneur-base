@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { captureRequest, note, person, quarantine, snapshot } from "@/db/schema";
+import { captureRequest, note, quarantine, snapshot } from "@/db/schema";
 import { mergeArtifact } from "@/lib/merge-artifact";
-import { mergeProfile, type MergeDiff, type SnapshotRef, type Tx } from "@/lib/merge";
+import { findPersonByProfileUrl, mergeProfile, type MergeDiff, type SnapshotRef, type Tx } from "@/lib/merge";
 import { CanaryError, markSuspect, suspectState } from "./canary";
 import { adapterFor } from "./index";
 import type { ParsedArtifact, ParsedProfile, SourceAdapter } from "./types";
@@ -81,8 +81,8 @@ export async function processSnapshot(
   let diff: MergeDiff;
   let sections: string[];
   if ("profileUrl" in parsed) {
-    const [known] = await tx.select({ id: person.id }).from(person).where(eq(person.profileUrl, parsed.profileUrl));
-    const failure = validateProfile(parsed, { personExists: known !== undefined });
+    const known = await findPersonByProfileUrl(tx, parsed.profileUrl);
+    const failure = validateProfile(parsed, { personExists: known !== null });
     if (failure) return quarantineSnapshot(tx, snap, adapter, failure);
     diff = await mergeProfile(tx, parsed, snap);
     const present = {

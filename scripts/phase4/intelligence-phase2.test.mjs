@@ -417,7 +417,7 @@ test("resolveSavedPostIdentity matches captureSourcePlan keys 1:1 and importSave
       return artifacts.has(migrationKey) ? [{ id: artifacts.get(migrationKey) }] : [];
     }
     if (query.startsWith("insert into public.object_ref")) {
-      objectRefs.set(values[0], "dormant");
+      objectRefs.set(values[0], query.includes("'stamped'") ? "stamped" : "dormant");
       return [];
     }
     if (query.startsWith("insert into public.artifact")) {
@@ -455,7 +455,7 @@ test("resolveSavedPostIdentity matches captureSourcePlan keys 1:1 and importSave
   assert.equal(run1.insertedCount, 2);
   assert.equal(run1.chunksProcessed, 2);
   assert.equal(encounters.length, 0);
-  assert.equal([...objectRefs.values()].every((t) => t === "dormant"), true);
+  assert.equal([...objectRefs.values()].every((t) => t === "stamped"), true);
 
   const run2 = await lib.importSavedPosts(mockConn, payload, { chunkSize: 1 });
   assert.equal(run2.insertedCount, 0);

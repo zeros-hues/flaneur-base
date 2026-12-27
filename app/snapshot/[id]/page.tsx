@@ -12,7 +12,7 @@ import { SnapshotMediaInspector } from "@/components/inspection/SnapshotMediaIns
 import "@/components/sheet/sheet.css";
 import "@/components/inspection/inspection.css";
 export const dynamic="force-dynamic";
-export const metadata={title:"Captured source — flaneur"};
+export const metadata={title:"Captured Source · Flaneur"};
 export default async function SnapshotPage({params,searchParams}:InspectionParams){
  await requireSession();const {id}=await params;if(!z.uuid().safeParse(id).success)notFound();const query=await searchParams;
  const offset=query.offset,representation=query.representation;

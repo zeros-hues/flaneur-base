@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { OwnerLogout } from "@/components/auth/OwnerLogout";
 import { HankoSeal } from "@/components/query/ArchivalStamps";
 import { playHankoThud, playSlipLockClick } from "@/lib/audio/hanko";
 import type { ImportBatchSnapshot } from "@/lib/import/job-metadata";
-import type { ArchiveCounts } from "@/lib/import/job-runner";
+import type { ArchiveCounts, HydrationQueueItem } from "@/lib/import/job-runner";
 import { setPref, usePrefs, useReducedMotion } from "@/lib/prefs";
 import type { SearchHit } from "@/lib/search/types";
 import { formatDay } from "@/lib/views/format";
@@ -51,7 +51,7 @@ function SavedQuery({ query }: { query: SavedQueryRow }) {
   return (
     <li className="settings-query">
       <p className="settings-query__text" data-new={run.kind === "done" && run.isNew ? "" : undefined}>
-        {query.text}
+        {query.text.replace(/\s+/g, " ").trim()}
         {run.kind === "done" && run.isNew && (
           <span className="settings-query__badge" aria-label="New results">
             · new results
@@ -107,12 +107,14 @@ export function Settings({
     unembeddedPeople: 0,
     unembeddedArtifacts: 0,
   },
+  initialHydrationQueue = [],
 }: {
   saved: SavedQueryRow[];
   initialTab?: SettingsTabKey;
   initialActiveJobs?: ImportBatchSnapshot[];
   initialImportHistory?: ImportBatchSnapshot[];
   initialArchiveCounts?: ArchiveCounts;
+  initialHydrationQueue?: HydrationQueueItem[];
 }) {
   const prefs = usePrefs();
   const reducedMotion = useReducedMotion();
@@ -123,6 +125,29 @@ export function Settings({
     running: initialActiveJobs.some((j) => j.isActive),
     interrupted: initialActiveJobs.some((j) => j.isStale || j.stage === "paused_rate_limit"),
   });
+
+  // Honor deep links from the navbar "Extension Active" button (/settings?section=tools#settings-tools)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedSection = params.get("section");
+    const hashSection = window.location.hash.replace(/^#settings-/, "");
+    const candidate = (requestedSection || hashSection) as GeneralSectionKey;
+    if (
+      candidate === "sensory" ||
+      candidate === "tools" ||
+      candidate === "trails" ||
+      candidate === "session"
+    ) {
+      setActiveTab("general");
+      setActiveSection(candidate);
+      window.setTimeout(() => {
+        document
+          .getElementById(`settings-${candidate}`)
+          ?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+      }, 60);
+    }
+  }, [reducedMotion]);
 
   const switchTab = useCallback((next: SettingsTabKey) => {
     setActiveTab(next);
@@ -372,6 +397,7 @@ export function Settings({
               initialActiveJobs={initialActiveJobs}
               initialHistory={initialImportHistory}
               initialCounts={initialArchiveCounts}
+              initialHydrationQueue={initialHydrationQueue}
               onActiveStateChange={setArchiveSignal}
             />
           </div>

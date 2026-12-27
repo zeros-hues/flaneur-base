@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
+import { parseMediaRuntimeConfig } from "@/lib/media/runtime-config";
 import { memoryInspection } from "./runtime";
 import { MemoryDetail } from "@/components/inspection/MemoryDetail";
 import { inspectionOffset } from "./source";
@@ -12,5 +13,7 @@ export async function memoryDetailPage(kind:"artifact"|"encounter",{params,searc
    if(key==="offset")inspectionOffset(value);else z.uuid().parse(value);query[key]=value;}
  }catch{notFound();}
  let detail;try{detail=await memoryInspection.detail(kind,id,query);}catch{return <main className="sheet"><p role="alert">Memory inspection is unavailable. Please try again.</p></main>;}
- if(!detail)notFound();return <MemoryDetail detail={detail} query={query}/>;
+ if(!detail)notFound();
+ const mediaEnabled = parseMediaRuntimeConfig(process.env).ownerEnabled;
+ return <MemoryDetail detail={detail} query={query} mediaEnabled={mediaEnabled}/>;
 }

@@ -1,6 +1,11 @@
 // Step 1: retrieves the posts and person syntheses most similar to a question.
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import {
+  completenessRankMultiplier,
+  derivePersonCompleteness,
+  type PersonCompletenessState,
+} from "@/lib/memory/completeness";
 import { activePerson,activeArtifact } from "@/lib/memory/eligibility";
 import { embed, toVectorLiteral } from "@/lib/enrich/gemini";
 
@@ -16,6 +21,7 @@ export interface Retrieved {
   text: string;
   capturedAt: Date;
   similarity: number;
+  completenessState?: PersonCompletenessState;
 }
 
 interface Row {
@@ -26,6 +32,11 @@ interface Row {
   text: string;
   captured_at: string | Date;
   similarity: number;
+  person_headline: string | null;
+  person_about: string | null;
+  person_synced_at: string | Date | null;
+  has_roles: boolean;
+  has_artifacts: boolean;
   [key: string]: unknown;
 }
 
@@ -42,12 +53,18 @@ export async function retrieve(question: string, minSimilarity = ASK_MIN_SIMILAR
   const rows = await db.execute<Row>(sql`
     select * from (
       select 'post' as kind, a.id as artifact_id, p.id as person_id, p.name as person_name,
-        a.body_text as text, a.captured_at, 1 - (a.item_embedding <=> ${q}) as similarity
+        a.body_text as text, a.captured_at, 1 - (a.item_embedding <=> ${q}) as similarity,
+        p.headline as person_headline, p.about as person_about, p.last_profile_sync_at as person_synced_at,
+        exists(select 1 from public.role ro where ro.person_id = p.id) as has_roles,
+        true as has_artifacts
       from artifact a join person p on p.id = a.person_id
       where ${activeArtifact(sql`a.id`,sql`a.person_id`)} and a.type = 'post' and a.item_embedding is not null and a.body_text is not null
       union all
       select 'synthesis', null, p.id, p.name, p.synthesis,
-        coalesce(p.last_profile_sync_at, p.first_captured_at), 1 - (p.profile_embedding <=> ${q})
+        coalesce(p.last_profile_sync_at, p.first_captured_at), 1 - (p.profile_embedding <=> ${q}),
+        p.headline, p.about, p.last_profile_sync_at,
+        exists(select 1 from public.role ro where ro.person_id = p.id),
+        exists(select 1 from public.artifact a2 where a2.person_id = p.id)
       from person p
       where ${activePerson(sql`p.id`)} and p.profile_embedding is not null and p.synthesis is not null
     ) docs
@@ -55,15 +72,32 @@ export async function retrieve(question: string, minSimilarity = ASK_MIN_SIMILAR
     order by similarity desc
     limit ${ASK_LIMIT}`);
 
-  return rows.map((r) => ({
-    kind: r.kind,
-    artifactId: r.artifact_id,
-    personId: r.person_id,
-    personName: r.person_name,
-    text: r.text,
-    capturedAt: new Date(r.captured_at),
-    similarity: Number(r.similarity),
-  }));
+  return rows
+    .map((r) => {
+      const completenessState = derivePersonCompleteness({
+        headline: r.person_headline,
+        about: r.person_about,
+        lastProfileSyncAt: r.person_synced_at,
+        roleCount: r.has_roles ? 1 : 0,
+        linkedArtifactCount: r.has_artifacts ? 1 : 0,
+      });
+      const baseSimilarity = Number(r.similarity);
+      const weightedSimilarity =
+        r.kind === "synthesis"
+          ? Math.round(baseSimilarity * completenessRankMultiplier(completenessState) * 1000) / 1000
+          : baseSimilarity;
+      return {
+        kind: r.kind,
+        artifactId: r.artifact_id,
+        personId: r.person_id,
+        personName: r.person_name,
+        text: r.text,
+        capturedAt: new Date(r.captured_at),
+        similarity: weightedSimilarity,
+        completenessState,
+      };
+    })
+    .sort((a, b) => b.similarity - a.similarity);
 }
 
 /** Total posts and people: the size of the city a question is asked of. */

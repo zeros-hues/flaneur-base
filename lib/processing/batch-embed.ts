@@ -1,6 +1,7 @@
 import type postgres from "postgres";
 import { EMBEDDING_MODEL } from "../enrich/config";
 import { embed, isDailyQuotaError, toVectorLiteral, type EmbedTask } from "../enrich/gemini";
+import { isDormantPersonTopicEmbeddable } from "../memory/completeness";
 import {
   DORMANT_POST_SYNTHESIS_FIELD_KEY,
   dormantPostSynthesisEmbeddingText,
@@ -63,8 +64,21 @@ export interface DormantBatchEmbedResult {
   resumeCursor: DormantEmbedCursor;
 }
 
-/** Builds a compact, high-signal embedding document for a dormant imported connection. */
+/**
+ * Builds a compact, high-signal embedding document for a dormant imported connection.
+ * Returns "" for `stub_identity_only` rows (name + URL only) so topicless name stubs
+ * never pollute HNSW vector space (they remain searchable via lexical name lookup).
+ */
 export function dormantPersonEmbeddingText(row: DormantPersonEmbedRow): string {
+  if (
+    !isDormantPersonTopicEmbeddable({
+      headline: row.headline,
+      roleTitle: row.roleTitle,
+      organisationName: row.organisationName,
+    })
+  ) {
+    return "";
+  }
   const parts: string[] = [];
   if (row.name.trim()) parts.push(row.name.trim());
   if (row.headline?.trim()) {
@@ -72,8 +86,6 @@ export function dormantPersonEmbeddingText(row: DormantPersonEmbedRow): string {
   } else if (row.roleTitle?.trim() || row.organisationName?.trim()) {
     const roleLine = [row.roleTitle?.trim(), row.organisationName?.trim()].filter(Boolean).join(" at ");
     if (roleLine) parts.push(roleLine);
-  } else {
-    // Only name present — still embeddable for name/identity lookup
   }
   if (row.roleTitle?.trim() && row.organisationName?.trim() && row.headline?.trim()) {
     const combined = `${row.roleTitle.trim()} at ${row.organisationName.trim()}`;
@@ -82,7 +94,7 @@ export function dormantPersonEmbeddingText(row: DormantPersonEmbedRow): string {
     }
   }
   if (row.location?.trim()) parts.push(row.location.trim());
-  return parts.join(" — ").slice(0, 2000);
+  return parts.join(" · ").slice(0, 2000);
 }
 
 /** Builds a compact, high-signal embedding document for a dormant imported saved post. */
@@ -201,6 +213,12 @@ export async function runDormantBatchEmbed(
         left join public.organisation org on org.id = role_pick.organisation_id
         where p.profile_embedding is null
           and p.id > ${afterId}::uuid
+          and (
+            (p.headline is not null and length(trim(p.headline)) > 0)
+            or (p.about is not null and length(trim(p.about)) > 0)
+            or role_pick.title is not null
+            or org.display_name is not null
+          )
           and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
         order by p.id asc
         limit ${batchSize}
@@ -286,7 +304,6 @@ export async function runDormantBatchEmbed(
         join public.object_ref r on r.id = a.id
           and r.kind = 'artifact'
           and r.archived_at is null
-          and r.attention_tier = 'dormant'
         left join lateral (
           select o.structured_value
           from public.observation o

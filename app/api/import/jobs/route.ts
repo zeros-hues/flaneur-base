@@ -4,8 +4,10 @@ import { sql } from "@/lib/db";
 import {
   createImportJob,
   listImportDashboardState,
+  readHydrationQueue,
   runImportJob,
 } from "@/lib/import/job-runner";
+import { PERSON_COMPLETENESS_STATES } from "@/lib/memory/completeness";
 import { dashboardRequestGuard } from "@/lib/session/dashboard-guard";
 import { getOwnerSessionRuntime } from "@/lib/session/runtime";
 
@@ -40,6 +42,8 @@ const createEmbedJobSchema = z
 
 const createJobSchema = z.union([createFileJobSchema, createEmbedJobSchema]);
 
+const queueStateSchema = z.enum(["all", ...PERSON_COMPLETENESS_STATES]);
+
 /** Returns active/stalled jobs, recent batch ledger, and live archive tier & index counts. */
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -47,7 +51,18 @@ export async function GET(request: Request): Promise<Response> {
     const denied = await dashboardRequestGuard(request, getOwnerSessionRuntime(), ownerOrigin);
     if (denied) return denied;
 
+    const url = new URL(request.url);
+    const rawQueueState = url.searchParams.get("queueState");
+    const parsedQueue = rawQueueState ? queueStateSchema.safeParse(rawQueueState) : null;
+    if (parsedQueue && !parsedQueue.success) {
+      return Response.json({ error: "invalid_queue_state" }, { status: 400, headers: BASE_HEADERS });
+    }
+
     const state = await listImportDashboardState(sql);
+    if (parsedQueue && parsedQueue.data !== "all") {
+      const filteredQueue = await readHydrationQueue(sql, { state: parsedQueue.data, limit: 24 });
+      return Response.json({ ...state, hydrationQueue: filteredQueue }, { status: 200, headers: BASE_HEADERS });
+    }
     return Response.json(state, { status: 200, headers: BASE_HEADERS });
   } catch {
     return Response.json({ error: "import_status_unavailable" }, { status: 503, headers: BASE_HEADERS });

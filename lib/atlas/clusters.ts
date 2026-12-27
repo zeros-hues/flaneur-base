@@ -2,6 +2,8 @@
 // Never builds a force-directed hairball: groups stamped People & Artifacts into 1–9
 // cartographically anchored Quartiers with explicit shared-concept/shared-person bridges.
 
+import { humanizeTagLabel } from "@/lib/text/humanize-tag";
+
 export interface AtlasPersonInput {
   id: string;
   name: string;
@@ -107,17 +109,8 @@ function formatAtlasDate(raw: string | null | undefined): string {
 }
 
 function titleCaseCluster(raw: string): string {
-  const cleaned = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned) return "Field Notes";
-  return cleaned
-    .split(" ")
-    .map((word) => {
-      if (word.length <= 3 && /^[a-z0-9]+$/i.test(word) && /^(ai|3d|ui|ux|ml|vr|ar|xr)$/i.test(word)) {
-        return word.toUpperCase();
-      }
-      return word.charAt(0).toUpperCase() + word.slice(1);
-    })
-    .join(" ");
+  const humanized = humanizeTagLabel(raw);
+  return humanized || "Field Notes";
 }
 
 function extractDomainHost(url: string): string | null {
