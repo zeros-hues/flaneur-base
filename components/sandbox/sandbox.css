@@ -3,28 +3,33 @@
  * Sunlit Yellow (#FFD43B), Vermilion (#D9381E). ZERO drop shadows, ZERO SaaS pills/tooltips.
  */
 
-/* ---- Persistent Guest Sandbox Strip (30px hairline ledger beneath topbar) - */
+/* ---- Tucked Centered Floating Guest Sandbox Tab (flush under navbar) ----- */
 
 .guest-bar {
+  pointer-events: auto;
   position: relative;
-  z-index: 19;
-  width: 100%;
+  z-index: 1;
+  width: fit-content;
+  max-width: min(calc(100% - 16px), 780px);
+  margin-top: -1px;
   height: 30px;
   display: flex;
   align-items: center;
-  background: #f8f6f0;
-  border-bottom: 1px solid var(--hairline);
+  background: rgba(248, 246, 240, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid #d8d3c8;
+  border-top-color: rgba(216, 211, 200, 0.55);
+  border-radius: 0 0 3px 3px;
   color: var(--ink-quiet);
 }
 
 .guest-bar__inner {
   width: 100%;
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 32px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 16px;
   min-width: 0;
 }
@@ -135,26 +140,16 @@
   cursor: pointer;
 }
 
-/* Adjust full-viewport Street map & canvas height cleanly when Guest Bar is mounted */
-html[data-guest-bar="true"] .street {
-  min-height: calc(100vh - 94px);
-}
-
-html[data-guest-bar="true"] .street-map,
-html[data-guest-bar="true"] .street-peri-stamps {
-  top: 94px;
-}
-
-/* ---- First-Visit Name Entry Welcome Card (centered over live Paris map) -- */
+/* ---- First-Visit Name Entry Welcome Card (centered over full-bleed map) -- */
 
 .welcome-stage {
   position: relative;
-  min-height: calc(100vh - 64px);
+  min-height: 100vh;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px 48px;
+  padding: calc(var(--chrome-offset) + 16px) 16px 48px;
   overflow: hidden;
 }
 
@@ -569,12 +564,21 @@ html[data-guest-bar="true"] .street-peri-stamps {
   border-color: var(--ink-blue);
 }
 
+@media (max-width: 920px) {
+  .guest-bar__sub {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .guest-bar {
+    width: calc(100% - 12px);
+    max-width: none;
     height: 30px;
   }
   .guest-bar__inner {
-    padding: 0 14px;
+    padding: 0 12px;
+    justify-content: space-between;
     gap: 8px;
   }
   .guest-bar__prefix,
@@ -588,15 +592,9 @@ html[data-guest-bar="true"] .street-peri-stamps {
     gap: 12px;
     font-size: 10px;
   }
-  html[data-guest-bar="true"] .street {
-    min-height: calc(100vh - 112px);
-  }
-  html[data-guest-bar="true"] .street-map,
-  html[data-guest-bar="true"] .street-peri-stamps {
-    top: 112px;
-  }
   .welcome-stage {
-    min-height: calc(100vh - 82px);
+    min-height: 100vh;
+    padding: calc(var(--chrome-offset) + 12px) 14px 36px;
   }
   .welcome-card {
     padding: 22px 20px 20px;

@@ -104,6 +104,7 @@ test("Visual & motion stylesheets enforce bespoke scrollbars, zero grain/fiducia
   const atlasCss = read("components/atlas/atlas.css");
   const walkCss = read("components/walk/walk.css");
   const querySurface = read("components/query/QuerySurface.tsx");
+  const livingMap = read("components/map/LivingMap.tsx");
 
   assert.match(globals, /scrollbar-width:\s*thin/);
   assert.match(globals, /::-webkit-scrollbar-thumb/);
@@ -115,6 +116,10 @@ test("Visual & motion stylesheets enforce bespoke scrollbars, zero grain/fiducia
   assert.match(querySurface, /StreetArchivalMap/);
   assert.match(querySurface, /Search your memory\./);
   assert.match(querySurface, /TRY ASKING/);
+  assert.match(livingMap, /PARALLAX_LERP\s*=\s*0\.05/);
+  assert.match(livingMap, /REVEAL_MS\s*=\s*1200/);
+  assert.match(queryCss, /\.street-map__plane--relief/);
+  assert.match(queryCss, /\.street-map__sunlight/);
   assert.doesNotMatch(layout, /className="grain"/, "layout must not render fake grain overlay");
   assert.doesNotMatch(layout, /studio-frame/, "layout must not render + registration-mark cliches");
 

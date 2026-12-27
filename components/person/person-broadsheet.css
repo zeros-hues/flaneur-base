@@ -14,7 +14,8 @@
   grid-template-columns: minmax(210px, 20%) minmax(0, 54%) minmax(264px, 26%);
   width: 100%;
   max-width: 1440px;
-  min-height: calc(100vh - 64px);
+  min-height: 100vh;
+  padding-top: var(--chrome-offset);
   margin: 0 auto;
   color: var(--ink);
 }
@@ -23,12 +24,12 @@
 
 .person-index {
   min-width: 0;
-  padding: 36px 24px 48px 36px;
+  padding: 28px 24px 48px 36px;
 }
 
 .person-index__sticky {
   position: sticky;
-  top: 32px;
+  top: calc(var(--chrome-offset) + 12px);
   display: flex;
   flex-direction: column;
 }

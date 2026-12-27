@@ -8,7 +8,7 @@
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 32px 56px;
+  padding: var(--chrome-offset) 32px 56px;
   color: var(--ink);
 }
 
@@ -598,7 +598,7 @@
 
 @media (max-width: 1040px) {
   .atlas-page {
-    padding: 0 20px 44px;
+    padding: var(--chrome-offset) 20px 44px;
   }
 
   .atlas-grid {
@@ -639,7 +639,7 @@
 
 @media (max-width: 640px) {
   .atlas-page {
-    padding: 0 16px 36px;
+    padding: var(--chrome-offset) 16px 36px;
   }
 
   .atlas-plinths {

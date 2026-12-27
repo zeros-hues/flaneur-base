@@ -7,13 +7,14 @@
 
 .walk-page {
   position: relative;
-  min-height: calc(100vh - 64px);
+  min-height: 100vh;
+  padding-top: var(--chrome-offset);
   overflow-x: clip;
 }
 
 .walk-shell {
   position: relative;
-  min-height: calc(100vh - 64px);
+  min-height: calc(100vh - var(--chrome-offset));
   display: flex;
   flex-direction: column;
 }
@@ -910,7 +911,7 @@
 
 .walk-peek {
   position: fixed;
-  top: 64px;
+  top: var(--chrome-offset);
   right: 0;
   bottom: 0;
   width: 28px;

@@ -57,15 +57,17 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: MOTION_BOOT_SCRIPT }} />
       </head>
       <body suppressHydrationWarning>
-        <Nav isGuest={isGuest} />
-        {isGuest && session && (
-          <GuestSandboxBar
-            displayName={session.displayName ?? "Guest"}
-            initialSavesCount={guestSummary?.guestSavesTotal ?? 0}
-            snapshotPosts={guestSummary?.snapshotArtifacts ?? 0}
-            maxCaptures={guestSummary?.maxCaptures ?? GUEST_MAX_CAPTURES}
-          />
-        )}
+        <div className="chrome-dock">
+          <Nav isGuest={isGuest} />
+          {isGuest && session && (
+            <GuestSandboxBar
+              displayName={session.displayName ?? "Guest"}
+              initialSavesCount={guestSummary?.guestSavesTotal ?? 0}
+              snapshotPosts={guestSummary?.snapshotArtifacts ?? 0}
+              maxCaptures={guestSummary?.maxCaptures ?? GUEST_MAX_CAPTURES}
+            />
+          )}
+        </div>
         {children}
         {isGuest && <EditorialWalkthrough />}
       </body>

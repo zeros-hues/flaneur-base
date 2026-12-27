@@ -83,6 +83,22 @@
   --page-width: 1120px;
   --rule: 1px solid var(--ink-faint);
   --tracking-caps: 0.06em;
+
+  /* Floating glassine navbar + tucked guest tab clearance across all routes */
+  --chrome-offset: 88px;
+}
+
+html[data-guest-bar="true"] {
+  --chrome-offset: 118px;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --chrome-offset: 98px;
+  }
+  html[data-guest-bar="true"] {
+    --chrome-offset: 128px;
+  }
 }
 
 *,
