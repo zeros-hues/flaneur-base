@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import "./auth.css";
 
@@ -26,16 +27,19 @@ export function OwnerLogin() {
         window.location.assign("/");
         return;
       }
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
       setMessage(
         response.status === 401
           ? "That password didn’t match."
           : response.status === 429
             ? "Too many attempts. Please try again later."
-            : "Sign-in is unavailable. Please try again later.",
+            : response.status === 403 || body?.error === "origin_not_allowed"
+              ? "This domain is not authorized for sign-in. Check OWNER_SESSION_ORIGIN or APP_URL."
+              : "Sign-in is unavailable. Verify owner auth environment variables.",
       );
     } catch {
       form.reset();
-      setMessage("Sign-in is unavailable. Please try again later.");
+      setMessage("Network error while signing in. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -72,6 +76,9 @@ export function OwnerLogin() {
             </span>
           )}
         </button>
+        <Link href="/" className="login-sheet__back">
+          ← guest sandbox
+        </Link>
       </div>
     </form>
   );

@@ -31,16 +31,24 @@ async function readBody(request: Request) {
 
 /** Prepared only. Provider verifies the owner; throttle must be configured before any live login. */
 export function sessionHandler(store: SessionStore, provider: LoginProvider, policy: {
-  origin: string; ownerPrincipalId: string; allowLogin(request: Request): Promise<boolean>;
+  origin: string; allowedOrigins?: string[]; ownerPrincipalId: string; allowLogin(request: Request): Promise<boolean>;
 }) {
-  let origin: URL;
-  try { origin = new URL(policy.origin); } catch { throw new Error("INVALID_SESSION_ORIGIN"); }
-  if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash)
-    throw new Error("INVALID_SESSION_ORIGIN");
+  const parseSecureOrigin = (raw: string) => {
+    let parsed: URL;
+    try { parsed = new URL(raw.trim()); } catch { throw new Error("INVALID_SESSION_ORIGIN"); }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash)
+      throw new Error("INVALID_SESSION_ORIGIN");
+    return parsed.origin;
+  };
+  const allowed = new Set<string>([parseSecureOrigin(policy.origin)]);
+  for (const extra of policy.allowedOrigins ?? []) {
+    allowed.add(parseSecureOrigin(extra));
+  }
   const owner = z.uuid().parse(policy.ownerPrincipalId).toLowerCase();
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return response({ error: "method_not_allowed" }, 405, { allow: "POST" });
-    if (request.headers.get("origin") !== origin.origin) return response({ error: "origin_not_allowed" }, 403);
+    const requestOrigin = request.headers.get("origin");
+    if (!requestOrigin || !allowed.has(requestOrigin)) return response({ error: "origin_not_allowed" }, 403);
     if (request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
       return response({ error: "json_required" }, 415);
     let input: z.infer<typeof schema>;

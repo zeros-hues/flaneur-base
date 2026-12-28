@@ -5,11 +5,11 @@ import { ownerLoginThrottle, type LoginThrottleStore } from "./throttle";
 import { authenticateSession, sessionCookie, type SessionStore } from "./service";
 
 export interface OwnerSessionConfiguration {
-  origin: string; ownerPrincipalId: string; passwordHash: string;
+  origin: string; allowedOrigins?: string[]; ownerPrincipalId: string; passwordHash: string;
   maxAttempts?: number; windowSeconds?: number;
 }
 function trustedOrigin(raw: string) {
-  const value = new URL(raw);
+  const value = new URL(raw.trim());
   if (value.protocol !== "https:" || value.username || value.password || value.pathname !== "/" || value.search || value.hash)
     throw new Error("OWNER_SESSION_CONFIGURATION_INVALID");
   return value.origin;
@@ -18,11 +18,12 @@ function trustedOrigin(raw: string) {
 export function ownerSessionRuntime(stores: { sessions: SessionStore; throttle: LoginThrottleStore }, config: OwnerSessionConfiguration) {
   try {
     const origin = trustedOrigin(config.origin), ownerPrincipalId = z.uuid().parse(config.ownerPrincipalId).toLowerCase();
+    const allowedOrigins = (config.allowedOrigins ?? []).map(trustedOrigin);
     const provider = ownerPasswordProvider({ ownerPrincipalId, passwordHash: config.passwordHash });
     const allowLogin = ownerLoginThrottle(stores.throttle, { ownerPrincipalId,
       maxAttempts: config.maxAttempts, windowSeconds: config.windowSeconds });
     return {
-      handleSession: sessionHandler(stores.sessions, provider, { origin, ownerPrincipalId, allowLogin }),
+      handleSession: sessionHandler(stores.sessions, provider, { origin, allowedOrigins, ownerPrincipalId, allowLogin }),
       async authorize(request: Request, required: "read" | "write" = "write") {
         const grant = await authenticateSession(sessionCookie(request), stores.sessions, required);
         return !!grant && grant.role !== "guest" && grant.principalId.toLowerCase() === ownerPrincipalId;

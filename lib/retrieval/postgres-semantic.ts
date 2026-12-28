@@ -24,6 +24,10 @@ const queryEmbedCache = new Map<
   string,
   { queryVector: number[]; conceptQueryVector: number[]; storedAt: number }
 >();
+const inFlightEmbeds = new Map<
+  string,
+  Promise<{ queryVector: number[]; conceptQueryVector: number[] } | null>
+>();
 
 function readCachedQueryVectors(normalizedKey: string): { queryVector: number[]; conceptQueryVector: number[] } | null {
   const hit = queryEmbedCache.get(normalizedKey);
@@ -52,12 +56,51 @@ function writeCachedQueryVectors(
 }
 
 /**
+ * Resolves (and LRU-caches / deduplicates in-flight) both query embeddings for a search string.
+ * Call early in parallel with LLM query planning so embedding RTT overlaps with Groq/Gemini planning.
+ */
+export async function resolveQueryVectors(
+  queryText: string,
+): Promise<{ queryVector: number[]; conceptQueryVector: number[] } | null> {
+  const normalizedQuery = queryText.trim().replace(/\s+/g, " ");
+  if (!normalizedQuery) return null;
+  const cacheKey = normalizedQuery.toLowerCase();
+
+  const cached = readCachedQueryVectors(cacheKey);
+  if (cached) return cached;
+
+  const existing = inFlightEmbeds.get(cacheKey);
+  if (existing) return existing;
+
+  const work = (async () => {
+    try {
+      const [[qVec], [cVec]] = await Promise.all([
+        embed([normalizedQuery], "RETRIEVAL_QUERY"),
+        embed([normalizedQuery], "SEMANTIC_SIMILARITY"),
+      ]);
+      if (qVec && cVec) {
+        writeCachedQueryVectors(cacheKey, qVec, cVec);
+        return { queryVector: qVec, conceptQueryVector: cVec };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inFlightEmbeds.delete(cacheKey);
+    }
+  })();
+
+  inFlightEmbeds.set(cacheKey, work);
+  return work;
+}
+
+/**
  * Top-K semantic candidate generation in PostgreSQL using pgvector.
  * 
  * Rules:
  * - Query text is embedded using Gemini (RETRIEVAL_QUERY for artifacts/people, SEMANTIC_SIMILARITY for concepts).
- * - Query embeddings are LRU-cached (24h TTL, max 200 queries) for sub-second repeat searches & quota resilience.
- * - Queries are bounded to top-50 artifacts / top-25 people & concepts.
+ * - Query embeddings are LRU-cached (24h TTL, max 200 queries) and in-flight deduplicated.
+ * - Queries are bounded to top-50 artifacts / top-25 people & concepts and executed in parallel.
  * - Results are ephemeral candidates for Resurface ranking, NEVER graph facts or observations.
  * - If Gemini or pgvector is unavailable, fails gracefully returning [] so retrieval degrades safely.
  */
@@ -69,86 +112,61 @@ export async function generateSemanticCandidates(
   const normalizedQuery = queryText.trim().replace(/\s+/g, " ");
   if (!normalizedQuery) return [];
   const principals = allowedPrincipals?.length ? allowedPrincipals : null;
-  const cacheKey = normalizedQuery.toLowerCase();
 
-  let queryVector: number[] | undefined;
-  let conceptQueryVector: number[] | undefined;
-
-  const cached = readCachedQueryVectors(cacheKey);
-  if (cached) {
-    queryVector = cached.queryVector;
-    conceptQueryVector = cached.conceptQueryVector;
-  } else {
-    try {
-      const [[qVec], [cVec]] = await Promise.all([
-        embed([normalizedQuery], "RETRIEVAL_QUERY"),
-        embed([normalizedQuery], "SEMANTIC_SIMILARITY"),
-      ]);
-      queryVector = qVec;
-      conceptQueryVector = cVec;
-      if (queryVector && conceptQueryVector) {
-        writeCachedQueryVectors(cacheKey, queryVector, conceptQueryVector);
-      }
-    } catch {
-      // If embedding generation fails (missing key, quota exhausted, offline), degrade safely to []
-      return [];
-    }
-  }
-
-  if (!queryVector || !conceptQueryVector) return [];
+  const vectors = await resolveQueryVectors(normalizedQuery);
+  if (!vectors) return [];
+  const { queryVector, conceptQueryVector } = vectors;
 
   const qLiteral = sql`${toVectorLiteral(queryVector)}::vector`;
   const cLiteral = sql`${toVectorLiteral(conceptQueryVector)}::vector`;
 
-  // 1. Stamped Artifact Candidates (top 50)
-  const artifactRows = await sql<{
-    id: string;
-    personId: string | null;
-    sourceUrl: string | null;
-    similarity: number;
-  }[]>`
-    select a.id, a.person_id as "personId", a.source_url as "sourceUrl",
-           1 - (a.item_embedding <=> ${qLiteral}) as similarity
-    from public.artifact a
-    join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
-    where a.item_embedding is not null
-      and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-      and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
-    order by a.item_embedding <=> ${qLiteral} asc
-    limit 50
-  `;
-
-  // 2. Stamped Person Candidates (top 25)
-  const personRows = await sql<{
-    id: string;
-    similarity: number;
-  }[]>`
-    select p.id,
-           1 - (p.profile_embedding <=> ${qLiteral}) as similarity
-    from public.person p
-    join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'stamped'
-    where p.profile_embedding is not null
-      and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-      and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
-    order by p.profile_embedding <=> ${qLiteral} asc
-    limit 25
-  `;
-
-  // 3. Concept Candidates (top 25)
-  const conceptRows = await sql<{
-    id: string;
-    label: string;
-    similarity: number;
-  }[]>`
-    select c.id, c.label,
-           1 - (c.embedding <=> ${cLiteral}) as similarity
-    from public.concept c
-    join public.object_ref r on r.id = c.id and r.kind = 'concept' and r.archived_at is null
-    where c.embedding is not null
-      and not exists (select 1 from public.object_alias alias where alias.former_object_id = c.id)
-    order by c.embedding <=> ${cLiteral} asc
-    limit 25
-  `;
+  // Execute all 3 independent pgvector ANN scans concurrently inside the read-only transaction.
+  const [artifactRows, personRows, conceptRows] = await Promise.all([
+    sql<{
+      id: string;
+      personId: string | null;
+      sourceUrl: string | null;
+      similarity: number;
+    }[]>`
+      select a.id, a.person_id as "personId", a.source_url as "sourceUrl",
+             1 - (a.item_embedding <=> ${qLiteral}) as similarity
+      from public.artifact a
+      join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
+      where a.item_embedding is not null
+        and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+        and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
+      order by a.item_embedding <=> ${qLiteral} asc
+      limit 50
+    `,
+    sql<{
+      id: string;
+      similarity: number;
+    }[]>`
+      select p.id,
+             1 - (p.profile_embedding <=> ${qLiteral}) as similarity
+      from public.person p
+      join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'stamped'
+      where p.profile_embedding is not null
+        and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+        and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
+      order by p.profile_embedding <=> ${qLiteral} asc
+      limit 25
+    `,
+    sql<{
+      id: string;
+      label: string;
+      similarity: number;
+    }[]>`
+      select c.id, c.label,
+             1 - (c.embedding <=> ${cLiteral}) as similarity
+      from public.concept c
+      join public.object_ref r on r.id = c.id and r.kind = 'concept' and r.archived_at is null
+      where c.embedding is not null
+        and not exists (select 1 from public.object_alias alias where alias.former_object_id = c.id)
+      order by c.embedding <=> ${cLiteral} asc
+      limit 25
+    `,
+  ]);
 
   const candidatesById = new Map<string, SemanticCandidate>();
 
@@ -185,35 +203,52 @@ export async function generateSemanticCandidates(
     const conceptIds = strongConcepts.map((c) => c.id);
     const conceptMap = new Map(strongConcepts.map((c) => [c.id, { label: c.label, score: Number(c.similarity) }]));
 
-    // Find linked artifacts (always score with true item_embedding cosine, never inflated concept label cosine)
-    const linkedArtifacts = await sql<{
-      artifactId: string;
-      conceptId: string;
-      personId: string | null;
-      sourceUrl: string | null;
-      similarity: number;
-    }[]>`
-      select l.artifact_id as "artifactId", l.concept_id as "conceptId",
-             artifact.person_id as "personId", artifact.source_url as "sourceUrl",
-             case when artifact.item_embedding is not null then 1 - (artifact.item_embedding <=> ${qLiteral}) else 0 end as similarity
-      from public.concept_link l
-      join public.artifact artifact on artifact.id=l.artifact_id
-      join public.object_ref r on r.id = l.artifact_id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
-      where l.concept_id = any(${conceptIds})
-        and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-        and (artifact.migration_key not like 'capture-source-v1:%' or artifact.migration_key is null or exists(
-          select 1 from public.observation o join public.processing_head h
-            on h.scope_key='enrich:object:'||artifact.id::text and h.input_fingerprint=o.structured_value->>'inputFingerprint'
-          join public.processing_job job on job.scope_key=h.scope_key and job.input_fingerprint=h.input_fingerprint and job.state='succeeded'
-          join public.processing_head parsed on parsed.scope_key='parse:snapshot:'||(o.structured_value->>'snapshotId')
-            and parsed.input_fingerprint=o.structured_value->>'parseFingerprint'
-          join public.object_ref proof on proof.id=o.id and proof.archived_at is null
-          where o.subject_id=artifact.id and o.field_key='capture_concept' and o.truth_layer='inferred'
-            and o.structured_value->>'conceptId'=l.concept_id::text
-            and not exists(select 1 from public.observation_review review where review.observation_id=o.id)
-            and not exists(select 1 from public.observation newer where newer.supersedes_id=o.id)))
-      limit 100
-    `;
+    // Fetch concept-bridged artifacts & people in parallel.
+    const [linkedArtifacts, associatedPeople] = await Promise.all([
+      sql<{
+        artifactId: string;
+        conceptId: string;
+        personId: string | null;
+        sourceUrl: string | null;
+        similarity: number;
+      }[]>`
+        select l.artifact_id as "artifactId", l.concept_id as "conceptId",
+               artifact.person_id as "personId", artifact.source_url as "sourceUrl",
+               case when artifact.item_embedding is not null then 1 - (artifact.item_embedding <=> ${qLiteral}) else 0 end as similarity
+        from public.concept_link l
+        join public.artifact artifact on artifact.id=l.artifact_id
+        join public.object_ref r on r.id = l.artifact_id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'stamped'
+        where l.concept_id = any(${conceptIds})
+          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+          and (artifact.migration_key not like 'capture-source-v1:%' or artifact.migration_key is null or exists(
+            select 1 from public.observation o join public.processing_head h
+              on h.scope_key='enrich:object:'||artifact.id::text and h.input_fingerprint=o.structured_value->>'inputFingerprint'
+            join public.processing_job job on job.scope_key=h.scope_key and job.input_fingerprint=h.input_fingerprint and job.state='succeeded'
+            join public.processing_head parsed on parsed.scope_key='parse:snapshot:'||(o.structured_value->>'snapshotId')
+              and parsed.input_fingerprint=o.structured_value->>'parseFingerprint'
+            join public.object_ref proof on proof.id=o.id and proof.archived_at is null
+            where o.subject_id=artifact.id and o.field_key='capture_concept' and o.truth_layer='inferred'
+              and o.structured_value->>'conceptId'=l.concept_id::text
+              and not exists(select 1 from public.observation_review review where review.observation_id=o.id)
+              and not exists(select 1 from public.observation newer where newer.supersedes_id=o.id)))
+        limit 100
+      `,
+      sql<{
+        personId: string;
+        conceptId: string;
+        similarity: number;
+      }[]>`
+        select r.from_object_id as "personId", r.to_object_id as "conceptId",
+               case when person.profile_embedding is not null then 1 - (person.profile_embedding <=> ${qLiteral}) else 0 end as similarity
+        from public.relationship r
+        join public.person person on person.id = r.from_object_id
+        join public.object_ref p on p.id = r.from_object_id and p.kind = 'person' and p.archived_at is null and p.attention_tier = 'stamped'
+        where r.predicate = 'associated_with_concept' and r.state = 'active'
+          and (${principals}::uuid[] is null or p.owner_principal_id = any(${principals}::uuid[]))
+          and r.to_object_id = any(${conceptIds})
+        limit 100
+      `,
+    ]);
 
     for (const link of linkedArtifacts) {
       const c = conceptMap.get(link.conceptId);
@@ -234,23 +269,6 @@ export async function generateSemanticCandidates(
         });
       }
     }
-
-    // Find people with reviewed concept association (score with true profile_embedding cosine)
-    const associatedPeople = await sql<{
-      personId: string;
-      conceptId: string;
-      similarity: number;
-    }[]>`
-      select r.from_object_id as "personId", r.to_object_id as "conceptId",
-             case when person.profile_embedding is not null then 1 - (person.profile_embedding <=> ${qLiteral}) else 0 end as similarity
-      from public.relationship r
-      join public.person person on person.id = r.from_object_id
-      join public.object_ref p on p.id = r.from_object_id and p.kind = 'person' and p.archived_at is null and p.attention_tier = 'stamped'
-      where r.predicate = 'associated_with_concept' and r.state = 'active'
-        and (${principals}::uuid[] is null or p.owner_principal_id = any(${principals}::uuid[]))
-        and r.to_object_id = any(${conceptIds})
-      limit 100
-    `;
 
     for (const assoc of associatedPeople) {
       const c = conceptMap.get(assoc.conceptId);
@@ -354,8 +372,8 @@ export async function searchDormantArchive(
     if (options.embedQuery) {
       queryVector = await options.embedQuery(trimmed);
     } else {
-      const [vec] = await embed([trimmed], "RETRIEVAL_QUERY");
-      queryVector = vec ?? null;
+      const vectors = await resolveQueryVectors(trimmed);
+      queryVector = vectors?.queryVector ?? null;
     }
   } catch {
     queryVector = null;
@@ -365,214 +383,220 @@ export async function searchDormantArchive(
 
   if (queryVector) {
     const qLiteral = q`${toVectorLiteral(queryVector)}::vector`;
-    if (includePeople) {
-      const rows = await q<{
-        id: string;
-        name: string;
-        headline: string | null;
-        about?: string | null;
-        lastProfileSyncAt?: Date | string | null;
-        hasRole?: boolean;
-        profileUrl: string | null;
-        similarity: number;
-      }[]>`
-        select p.id, p.name, p.headline, p.about, p.last_profile_sync_at as "lastProfileSyncAt",
-               exists(select 1 from public.role ro where ro.person_id = p.id) as "hasRole",
-               p.profile_url as "profileUrl",
-               1 - (p.profile_embedding <=> ${qLiteral}) as similarity
-        from public.person p
-        join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
-        where p.profile_embedding is not null
-          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-          and (
-            (p.headline is not null and length(trim(p.headline)) > 0)
-            or (p.about is not null and length(trim(p.about)) > 0)
-            or exists(select 1 from public.role ro where ro.person_id = p.id)
-          )
-          and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
-        order by p.profile_embedding <=> ${qLiteral} asc
-        limit ${limit}
-      `;
-      for (const row of rows) {
-        const rawScore = Number(row.similarity);
-        const completenessState = derivePersonCompleteness({
-          headline: row.headline,
-          about: row.about,
-          lastProfileSyncAt: row.lastProfileSyncAt,
-          roleCount: row.hasRole ? 1 : 0,
+    const [peopleRows, artifactRows] = await Promise.all([
+      includePeople
+        ? q<{
+            id: string;
+            name: string;
+            headline: string | null;
+            about?: string | null;
+            lastProfileSyncAt?: Date | string | null;
+            hasRole?: boolean;
+            profileUrl: string | null;
+            similarity: number;
+          }[]>`
+            select p.id, p.name, p.headline, p.about, p.last_profile_sync_at as "lastProfileSyncAt",
+                   exists(select 1 from public.role ro where ro.person_id = p.id) as "hasRole",
+                   p.profile_url as "profileUrl",
+                   1 - (p.profile_embedding <=> ${qLiteral}) as similarity
+            from public.person p
+            join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
+            where p.profile_embedding is not null
+              and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+              and (
+                (p.headline is not null and length(trim(p.headline)) > 0)
+                or (p.about is not null and length(trim(p.about)) > 0)
+                or exists(select 1 from public.role ro where ro.person_id = p.id)
+              )
+              and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
+            order by p.profile_embedding <=> ${qLiteral} asc
+            limit ${limit}
+          `
+        : Promise.resolve([]),
+      includeArtifacts
+        ? q<{
+            id: string;
+            bodyText: string | null;
+            authorHeadline: string | null;
+            sourceUrl: string;
+            similarity: number;
+          }[]>`
+            select a.id, left(a.body_text, 240) as "bodyText", a.author_headline_snapshot as "authorHeadline",
+                   a.source_url as "sourceUrl",
+                   1 - (a.item_embedding <=> ${qLiteral}) as similarity
+            from public.artifact a
+            join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
+            where a.item_embedding is not null
+              and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+              and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
+            order by a.item_embedding <=> ${qLiteral} asc
+            limit ${limit}
+          `
+        : Promise.resolve([]),
+    ]);
+
+    for (const row of peopleRows) {
+      const rawScore = Number(row.similarity);
+      const completenessState = derivePersonCompleteness({
+        headline: row.headline,
+        about: row.about,
+        lastProfileSyncAt: row.lastProfileSyncAt,
+        roleCount: row.hasRole ? 1 : 0,
+      });
+      // Never allow topicless name-only stubs to surface via semantic vector recall.
+      if (completenessState === "stub_identity_only") continue;
+      const score = Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
+      if (rawScore >= minSemanticFloor) {
+        byId.set(row.id, {
+          id: row.id,
+          kind: "person",
+          label: row.name,
+          subtitle: row.headline,
+          sourceUrl: row.profileUrl,
+          score,
+          matchBasis: "semantic",
+          completenessState,
         });
-        // Never allow topicless name-only stubs to surface via semantic vector recall.
-        if (completenessState === "stub_identity_only") continue;
-        const score = Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
-        if (rawScore >= minSemanticFloor) {
-          byId.set(row.id, {
-            id: row.id,
-            kind: "person",
-            label: row.name,
-            subtitle: row.headline,
-            sourceUrl: row.profileUrl,
-            score,
-            matchBasis: "semantic",
-            completenessState,
-          });
-        }
       }
     }
-    if (includeArtifacts) {
-      const rows = await q<{
-        id: string;
-        bodyText: string | null;
-        authorHeadline: string | null;
-        sourceUrl: string;
-        similarity: number;
-      }[]>`
-        select a.id, a.body_text as "bodyText", a.author_headline_snapshot as "authorHeadline",
-               a.source_url as "sourceUrl",
-               1 - (a.item_embedding <=> ${qLiteral}) as similarity
-        from public.artifact a
-        join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
-        where a.item_embedding is not null
-          and (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-          and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
-        order by a.item_embedding <=> ${qLiteral} asc
-        limit ${limit}
-      `;
-      for (const row of rows) {
-        const score = Number(row.similarity);
-        if (score >= minSemanticFloor) {
-          const preview = (row.bodyText ?? row.sourceUrl).replace(/\s+/g, " ").trim().slice(0, 140);
-          byId.set(row.id, {
-            id: row.id,
-            kind: "artifact",
-            label: preview || row.sourceUrl,
-            subtitle: row.authorHeadline,
-            sourceUrl: row.sourceUrl,
-            score,
-            matchBasis: "semantic",
-          });
-        }
+    for (const row of artifactRows) {
+      const score = Number(row.similarity);
+      if (score >= minSemanticFloor) {
+        const preview = (row.bodyText ?? row.sourceUrl).replace(/\s+/g, " ").trim().slice(0, 140);
+        byId.set(row.id, {
+          id: row.id,
+          kind: "artifact",
+          label: preview || row.sourceUrl,
+          subtitle: row.authorHeadline,
+          sourceUrl: row.sourceUrl,
+          score,
+          matchBasis: "semantic",
+        });
       }
     }
   }
 
-  // Bounded tokenized lexical fallback (ensures multi-word name/role/about/education/post hits work before embeddings complete)
+  // Bounded tokenized lexical fallback (Postgres default ILIKE escape is '\'; ILIKE ANY(...) cannot take ESCAPE clause)
   if (byId.size < limit) {
     const tokens = extractDormantTokens(trimmed);
     const patterns = tokens.map((token) => `%${escapeIlike(token)}%`);
     const candidateFetchLimit = Math.min(limit * 3, 60);
-    if (includePeople) {
-      const rows = await q<{
-        id: string;
-        name: string;
-        headline: string | null;
-        about: string | null;
-        location: string | null;
-        lastProfileSyncAt?: Date | string | null;
-        profileUrl: string | null;
-        roleText: string | null;
-        eduText: string | null;
-      }[]>`
-        select p.id, p.name, p.headline, p.about, p.location, p.last_profile_sync_at as "lastProfileSyncAt",
-               p.profile_url as "profileUrl",
-               (
-                 select string_agg(concat_ws(' ', rl.title, org.display_name), ' · ')
-                 from public.role rl
-                 left join public.organisation org on org.id = rl.organisation_id
-                 where rl.person_id = p.id
-               ) as "roleText",
-               (
-                 select string_agg(concat_ws(' ', ed.school, ed.field_of_study, ed.degree), ' · ')
-                 from public.education ed
-                 where ed.person_id = p.id
-               ) as "eduText"
-        from public.person p
-        join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
-        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
-            p.name ilike any(${patterns}) escape '\\'
-            or coalesce(p.headline, '') ilike any(${patterns}) escape '\\'
-            or coalesce(p.about, '') ilike any(${patterns}) escape '\\'
-            or coalesce(p.location, '') ilike any(${patterns}) escape '\\'
-            or exists (
-              select 1 from public.role rl
-              left join public.organisation org on org.id = rl.organisation_id
-              where rl.person_id = p.id
-                and (rl.title ilike any(${patterns}) escape '\\'
-                  or coalesce(org.display_name, '') ilike any(${patterns}) escape '\\'
-                  or coalesce(rl.description, '') ilike any(${patterns}) escape '\\')
-            )
-            or exists (
-              select 1 from public.education ed
-              where ed.person_id = p.id
-                and (coalesce(ed.school, '') ilike any(${patterns}) escape '\\'
-                  or coalesce(ed.field_of_study, '') ilike any(${patterns}) escape '\\'
-                  or coalesce(ed.degree, '') ilike any(${patterns}) escape '\\')
-            )
-          )
-          and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
-        order by p.first_captured_at desc, p.id asc
-        limit ${candidateFetchLimit}
-      `;
-      for (const row of rows) {
-        if (!byId.has(row.id)) {
-          const haystack = [row.name, row.headline, row.about, row.location, row.roleText, row.eduText]
-            .filter(Boolean)
-            .join(" ");
-          const completenessState = derivePersonCompleteness({
-            headline: row.headline,
-            about: row.about,
-            lastProfileSyncAt: row.lastProfileSyncAt,
-            roleCount: row.roleText ? 1 : 0,
-            educationCount: row.eduText ? 1 : 0,
-          });
-          const rawScore = lexicalTokenScore(haystack, tokens);
-          const weightedScore =
-            Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
-          byId.set(row.id, {
-            id: row.id,
-            kind: "person",
-            label: row.name,
-            subtitle: row.headline,
-            sourceUrl: row.profileUrl,
-            score: weightedScore,
-            matchBasis: "lexical",
-            completenessState,
-          });
-        }
+    const [lexicalPeople, lexicalArtifacts] = await Promise.all([
+      includePeople
+        ? q<{
+            id: string;
+            name: string;
+            headline: string | null;
+            about: string | null;
+            location: string | null;
+            lastProfileSyncAt?: Date | string | null;
+            profileUrl: string | null;
+            roleText: string | null;
+            eduText: string | null;
+          }[]>`
+            select p.id, p.name, p.headline, p.about, p.location, p.last_profile_sync_at as "lastProfileSyncAt",
+                   p.profile_url as "profileUrl",
+                   (
+                     select string_agg(concat_ws(' ', rl.title, org.display_name), ' · ')
+                     from public.role rl
+                     left join public.organisation org on org.id = rl.organisation_id
+                     where rl.person_id = p.id
+                   ) as "roleText",
+                   (
+                     select string_agg(concat_ws(' ', ed.school, ed.field_of_study, ed.degree), ' · ')
+                     from public.education ed
+                     where ed.person_id = p.id
+                   ) as "eduText"
+            from public.person p
+            join public.object_ref r on r.id = p.id and r.kind = 'person' and r.archived_at is null and r.attention_tier = 'dormant'
+            where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
+                p.name ilike any(${patterns})
+                or coalesce(p.headline, '') ilike any(${patterns})
+                or coalesce(p.about, '') ilike any(${patterns})
+                or coalesce(p.location, '') ilike any(${patterns})
+                or exists (
+                  select 1 from public.role rl
+                  left join public.organisation org on org.id = rl.organisation_id
+                  where rl.person_id = p.id
+                    and (rl.title ilike any(${patterns})
+                      or coalesce(org.display_name, '') ilike any(${patterns})
+                      or coalesce(rl.description, '') ilike any(${patterns}))
+                )
+                or exists (
+                  select 1 from public.education ed
+                  where ed.person_id = p.id
+                    and (coalesce(ed.school, '') ilike any(${patterns})
+                      or coalesce(ed.field_of_study, '') ilike any(${patterns})
+                      or coalesce(ed.degree, '') ilike any(${patterns}))
+                )
+              )
+              and not exists (select 1 from public.object_alias alias where alias.former_object_id = p.id)
+            order by p.first_captured_at desc, p.id asc
+            limit ${candidateFetchLimit}
+          `
+        : Promise.resolve([]),
+      includeArtifacts
+        ? q<{
+            id: string;
+            bodyText: string | null;
+            authorHeadline: string | null;
+            sourceUrl: string;
+          }[]>`
+            select a.id, left(a.body_text, 240) as "bodyText", a.author_headline_snapshot as "authorHeadline",
+                   a.source_url as "sourceUrl"
+            from public.artifact a
+            join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
+            where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
+                coalesce(a.body_text, '') ilike any(${patterns})
+                or coalesce(a.author_headline_snapshot, '') ilike any(${patterns})
+              )
+              and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
+            order by a.captured_at desc, a.id asc
+            limit ${candidateFetchLimit}
+          `
+        : Promise.resolve([]),
+    ]);
+
+    for (const row of lexicalPeople) {
+      if (!byId.has(row.id)) {
+        const haystack = [row.name, row.headline, row.about, row.location, row.roleText, row.eduText]
+          .filter(Boolean)
+          .join(" ");
+        const completenessState = derivePersonCompleteness({
+          headline: row.headline,
+          about: row.about,
+          lastProfileSyncAt: row.lastProfileSyncAt,
+          roleCount: row.roleText ? 1 : 0,
+          educationCount: row.eduText ? 1 : 0,
+        });
+        const rawScore = lexicalTokenScore(haystack, tokens);
+        const weightedScore =
+          Math.round(rawScore * completenessRankMultiplier(completenessState) * 1000) / 1000;
+        byId.set(row.id, {
+          id: row.id,
+          kind: "person",
+          label: row.name,
+          subtitle: row.headline,
+          sourceUrl: row.profileUrl,
+          score: weightedScore,
+          matchBasis: "lexical",
+          completenessState,
+        });
       }
     }
-    if (includeArtifacts && byId.size < limit) {
-      const rows = await q<{
-        id: string;
-        bodyText: string | null;
-        authorHeadline: string | null;
-        sourceUrl: string;
-      }[]>`
-        select a.id, a.body_text as "bodyText", a.author_headline_snapshot as "authorHeadline",
-               a.source_url as "sourceUrl"
-        from public.artifact a
-        join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null and r.attention_tier = 'dormant'
-        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[])) and (
-            coalesce(a.body_text, '') ilike any(${patterns}) escape '\\'
-            or coalesce(a.author_headline_snapshot, '') ilike any(${patterns}) escape '\\'
-          )
-          and not exists (select 1 from public.object_alias alias where alias.former_object_id = a.id)
-        order by a.captured_at desc, a.id asc
-        limit ${candidateFetchLimit}
-      `;
-      for (const row of rows) {
-        if (!byId.has(row.id)) {
-          const preview = (row.bodyText ?? row.sourceUrl).replace(/\s+/g, " ").trim().slice(0, 140);
-          const haystack = [row.bodyText, row.authorHeadline].filter(Boolean).join(" ");
-          byId.set(row.id, {
-            id: row.id,
-            kind: "artifact",
-            label: preview || row.sourceUrl,
-            subtitle: row.authorHeadline,
-            sourceUrl: row.sourceUrl,
-            score: lexicalTokenScore(haystack, tokens),
-            matchBasis: "lexical",
-          });
-        }
+    for (const row of lexicalArtifacts) {
+      if (!byId.has(row.id)) {
+        const preview = (row.bodyText ?? row.sourceUrl).replace(/\s+/g, " ").trim().slice(0, 140);
+        const haystack = [row.bodyText, row.authorHeadline].filter(Boolean).join(" ");
+        byId.set(row.id, {
+          id: row.id,
+          kind: "artifact",
+          label: preview || row.sourceUrl,
+          subtitle: row.authorHeadline,
+          sourceUrl: row.sourceUrl,
+          score: lexicalTokenScore(haystack, tokens),
+          matchBasis: "lexical",
+        });
       }
     }
   }

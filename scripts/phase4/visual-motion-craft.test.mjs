@@ -105,6 +105,8 @@ test("Visual & motion stylesheets enforce bespoke scrollbars, zero grain/fiducia
   const walkCss = read("components/walk/walk.css");
   const querySurface = read("components/query/QuerySurface.tsx");
   const livingMap = read("components/map/LivingMap.tsx");
+  const loadingCss = read("components/loading/loading.css");
+  const loadingTsx = read("components/loading/ArchivalLoadLedger.tsx");
 
   assert.match(globals, /scrollbar-width:\s*thin/);
   assert.match(globals, /::-webkit-scrollbar-thumb/);
@@ -122,6 +124,7 @@ test("Visual & motion stylesheets enforce bespoke scrollbars, zero grain/fiducia
   assert.match(queryCss, /\.street-map__sunlight/);
   assert.doesNotMatch(layout, /className="grain"/, "layout must not render fake grain overlay");
   assert.doesNotMatch(layout, /studio-frame/, "layout must not render + registration-mark cliches");
+  assert.ok(!loadingTsx.includes("—"), "ArchivalLoadLedger.tsx must not contain em dashes");
 
   for (const [name, css] of [
     ["globals.css", globals],
@@ -129,6 +132,7 @@ test("Visual & motion stylesheets enforce bespoke scrollbars, zero grain/fiducia
     ["query.css", queryCss],
     ["atlas.css", atlasCss],
     ["walk.css", walkCss],
+    ["loading.css", loadingCss],
   ]) {
     assert.doesNotMatch(css, /box-shadow\s*:/i, `${name} must have zero box-shadow`);
     assert.doesNotMatch(css, /drop-shadow\s*\(/i, `${name} must have zero drop-shadow`);

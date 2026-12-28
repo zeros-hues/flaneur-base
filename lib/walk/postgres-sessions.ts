@@ -39,10 +39,15 @@ async function insertEvent(tx: Tx, stopId: string, id: string, kind: string) {
   if (terminal.includes(kind)) await tx`update public.walk_stop t set resolution=${kind},resolved_at=e.recorded_at
     from public.attention_event e where t.id=${stopId} and e.id=${id}`;
 }
-async function withdrawUnavailable(tx: Tx, sessionId: string,reader:(tx:Tx)=>Promise<ContextualCandidate[]>) {
+async function withdrawUnavailable(
+  tx: Tx,
+  sessionId: string,
+  reader: (tx: Tx, onlyObjectIds?: string[]) => Promise<ContextualCandidate[]>,
+) {
   const remaining=await tx`select id,object_id from public.walk_stop where session_id=${sessionId} and resolved_at is null order by position`;
   if(remaining.length){
-    const available=new Set((await reader(tx)).filter(candidate=>candidate.evidence.some(item=>item.text.trim()&&!item.provenance?.encounterId)).map(candidate=>candidate.id));
+    const remainingIds = [...new Set(remaining.map((r) => r.object_id as string))];
+    const available=new Set((await reader(tx, remainingIds)).filter(candidate=>candidate.evidence.some(item=>item.text.trim()&&!item.provenance?.encounterId)).map(candidate=>candidate.id));
     for(const stop of remaining)if(!available.has(stop.object_id))await insertEvent(tx,stop.id,randomUUID(),"unavailable");
   }
   await complete(tx, sessionId);
@@ -57,7 +62,11 @@ async function feedback(tx: Tx, ownerId: string): Promise<WalkFeedback[]> {
 
 /** Prepared supplied-connection stores only. No env, runtime pool, routes, or applied DDL. */
 export function postgresWalkSessionStore(connection: ReturnType<typeof postgres>,
-  candidatesReader?: (tx: Tx, allowedPrincipals?: string[] | null) => Promise<ContextualCandidate[]>): WalkSessionStore {
+  candidatesReader?: (
+    tx: Tx,
+    allowedPrincipals?: string[] | null,
+    options?: { onlyObjectIds?: string[]; artifactBodyLimit?: number },
+  ) => Promise<ContextualCandidate[]>): WalkSessionStore {
   const readCandidates = candidatesReader ?? contextualCandidatesTransaction;
   return {
     async open(input: OpenWalk) {
@@ -73,7 +82,9 @@ export function postgresWalkSessionStore(connection: ReturnType<typeof postgres>
         const [day] = await tx`select (${instant}::timestamptz at time zone ${input.timezone})::date::text as day`;
         const [existing] = await tx`select id from public.walk_session where owner_id=${input.ownerId} and local_day=${day!.day}::date`;
         if (existing) {
-          await withdrawUnavailable(tx, existing.id, (t) => readCandidates(t, principals));
+          await withdrawUnavailable(tx, existing.id, (t, onlyObjectIds) =>
+            readCandidates(t, principals, onlyObjectIds ? { onlyObjectIds } : undefined),
+          );
           return { session: await load(tx, existing.id, input.ownerId) };
         }
         const id = randomUUID();

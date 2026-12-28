@@ -12,6 +12,11 @@ import {
 import { playHankoThud } from "@/lib/audio/hanko";
 import { useReducedMotion } from "@/lib/prefs";
 import type { QueryResponse } from "@/lib/query/blocks";
+import type { QueryStreamEvent } from "@/lib/query/progress";
+import {
+  ArchivalProcessLedger,
+  type LedgerStep,
+} from "@/components/loading/ArchivalLoadLedger";
 import {
   ArchiveStamp,
   CarteFolioStamp,
@@ -30,17 +35,17 @@ export interface StreetDeskStats {
   linkedVoices: number;
 }
 
-const THINKING_STAGES = [
-  "Searching embeddings...",
-  "Reading visual notes...",
-  "Assembling dossier...",
-] as const;
-
 const SUGGESTED_QUERIES = [
   "how AI is changing interviews and hiring",
   "brand identity and visual redesigns",
   "career mistakes I wish I knew earlier",
 ] as const;
+
+const INITIAL_LIVE_STEP: LedgerStep = {
+  id: "dispatch",
+  label: "Connecting to your memory index",
+  detail: "Dispatching query to intent planner and Gemini 768d embeddings",
+};
 
 type State =
   | { phase: "idle" }
@@ -57,7 +62,8 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
   const [flStampPressed, setFlStampPressed] = useState(false);
   const [archiveStampPressed, setArchiveStampPressed] = useState(false);
   const [leavingIdle, setLeavingIdle] = useState(false);
-  const [thinkingStage, setThinkingStage] = useState(0);
+  const [liveSteps, setLiveSteps] = useState<LedgerStep[]>([INITIAL_LIVE_STEP]);
+  const [liveProgress, setLiveProgress] = useState(0.12);
 
   const latest = useRef(0);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -67,29 +73,17 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
   const stampTimer = useRef<number | null>(null);
   const archiveTimer = useRef<number | null>(null);
   const submitTimer = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     return () => {
+      abortRef.current?.abort();
       if (stampTimer.current !== null) window.clearTimeout(stampTimer.current);
       if (archiveTimer.current !== null) window.clearTimeout(archiveTimer.current);
       if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (state.phase !== "thinking") {
-      setThinkingStage(0);
-      return;
-    }
-    setThinkingStage(0);
-    const t1 = window.setTimeout(() => setThinkingStage(1), 900);
-    const t2 = window.setTimeout(() => setThinkingStage(2), 2200);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [state.phase, run]);
 
   const isIdle = state.phase === "idle";
   const isTyping = isIdle && query.length > 0;
@@ -124,20 +118,95 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
   }, [isIdle, run, reducedMotion]);
 
   async function executeQuery(text: string, id: number) {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const response = await fetch("/api/query", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          accept: "application/x-ndjson, application/json",
+        },
         body: JSON.stringify({ query: text }),
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error(String(response.status));
+
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("application/x-ndjson") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let finalPayload: QueryResponse | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (id !== latest.current) {
+            await reader.cancel().catch(() => {});
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let nl = buffer.indexOf("\n");
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            nl = buffer.indexOf("\n");
+            if (!line) continue;
+            let parsed: QueryStreamEvent | null = null;
+            try {
+              parsed = JSON.parse(line) as QueryStreamEvent;
+            } catch {
+              continue;
+            }
+            if (parsed.type === "stage") {
+              setLiveProgress((prev) => Math.max(prev, parsed.progress));
+              setLiveSteps((prev) => {
+                const nextStep: LedgerStep = {
+                  id: parsed.id,
+                  label: parsed.label,
+                  detail: parsed.detail,
+                  elapsedMs: parsed.elapsedMs,
+                };
+                const filtered = prev.filter((s) => s.id !== "dispatch" && s.id !== parsed.id);
+                return [...filtered, nextStep];
+              });
+            } else if (parsed.type === "done") {
+              finalPayload = parsed.data;
+              setLiveProgress(1);
+            } else if (parsed.type === "error") {
+              throw new Error(parsed.error);
+            }
+          }
+        }
+        if (id === latest.current) {
+          if (!finalPayload) throw new Error("EMPTY_STREAM");
+          if (submitTimer.current !== null) {
+            window.clearTimeout(submitTimer.current);
+            submitTimer.current = null;
+          }
+          setLeavingIdle(false);
+          setState({ phase: "done", text, response: finalPayload });
+          fieldRef.current?.blur();
+        }
+        return;
+      }
+
       const body = (await response.json()) as QueryResponse;
       if (id === latest.current) {
+        if (submitTimer.current !== null) {
+          window.clearTimeout(submitTimer.current);
+          submitTimer.current = null;
+        }
+        setLeavingIdle(false);
         setState({ phase: "done", text, response: body });
         fieldRef.current?.blur();
       }
     } catch {
-      if (id === latest.current) {
+      if (id === latest.current && !controller.signal.aborted) {
+        setLeavingIdle(false);
         setState({ phase: "failed", text });
       }
     }
@@ -168,28 +237,32 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
 
     const id = ++latest.current;
     setRun(id);
+    setLiveSteps([INITIAL_LIVE_STEP]);
+    setLiveProgress(0.12);
 
     playHankoThud();
     setFlStampPressed(true);
     if (stampTimer.current !== null) window.clearTimeout(stampTimer.current);
     stampTimer.current = window.setTimeout(() => setFlStampPressed(false), 120);
 
+    // Fire the network request immediately at t=0ms so it overlaps with the 160ms idle exit transition.
+    void executeQuery(text, id);
+
     if (isIdle && !reducedMotion) {
       setLeavingIdle(true);
       if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
       submitTimer.current = window.setTimeout(() => {
+        submitTimer.current = null;
         if (id !== latest.current) return;
         if (formRef.current) {
           flipFromTop.current = formRef.current.getBoundingClientRect().top;
         }
         setLeavingIdle(false);
-        setState({ phase: "thinking", text });
-        void executeQuery(text, id);
-      }, 200);
+        setState((prev) => (prev.phase === "done" || prev.phase === "failed" ? prev : { phase: "thinking", text }));
+      }, 160);
     } else {
       setLeavingIdle(false);
       setState({ phase: "thinking", text });
-      void executeQuery(text, id);
     }
   }
 
@@ -200,6 +273,7 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
 
   function clearToIdle() {
     latest.current++;
+    abortRef.current?.abort();
     if (submitTimer.current !== null) window.clearTimeout(submitTimer.current);
     setLeavingIdle(false);
     setQuery("");
@@ -311,14 +385,12 @@ export function QuerySurface({ deskStats = null }: { deskStats?: StreetDeskStats
             </div>
 
             {state.phase === "thinking" && (
-              <div className="street-thinking-ledger" role="status" aria-live="polite">
-                <div className="street-thinking-rule" aria-hidden="true" />
-                <p className="street-thinking">
-                  <span key={thinkingStage} className="street-thinking__stage">
-                    {THINKING_STAGES[thinkingStage]}
-                  </span>
-                </p>
-              </div>
+              <ArchivalProcessLedger
+                eyebrow="MEMORY RETRIEVAL // LIVE"
+                steps={liveSteps}
+                progress={liveProgress}
+                inline
+              />
             )}
           </form>
 

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { playSlipLockClick } from "@/lib/audio/hanko";
 import "./sandbox.css";
@@ -51,10 +52,13 @@ const STEPS: ReadonlyArray<TourStep> = [
 ];
 
 export function EditorialWalkthrough() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const isLoginRoute = pathname === "/login";
 
   useEffect(() => {
+    if (isLoginRoute) return;
     try {
       const done = window.localStorage.getItem(TOUR_STORAGE_KEY);
       if (!done) {
@@ -64,7 +68,7 @@ export function EditorialWalkthrough() {
     } catch {
       // Ignore storage access restrictions
     }
-  }, []);
+  }, [isLoginRoute]);
 
   useEffect(() => {
     const onStart = () => {
@@ -76,7 +80,7 @@ export function EditorialWalkthrough() {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isLoginRoute) return;
     const step = STEPS[stepIndex];
     const target = step ? document.querySelector<HTMLElement>(step.targetSelector) : null;
     if (target) {
@@ -93,7 +97,7 @@ export function EditorialWalkthrough() {
       if (target) delete target.dataset.tourActive;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, stepIndex]);
+  }, [open, stepIndex, isLoginRoute]);
 
   function dismiss() {
     setOpen(false);
@@ -104,7 +108,7 @@ export function EditorialWalkthrough() {
     }
   }
 
-  if (!open) return null;
+  if (!open || isLoginRoute) return null;
 
   const step = STEPS[stepIndex]!;
   const isLast = stepIndex === STEPS.length - 1;

@@ -102,3 +102,13 @@ test("logout revocation failures do not claim success or clear the cookie; forei
   const response = await data.handler()(request({ action: "logout_all" }, { headers: { cookie: issued.cookie } }));
   assert.equal(response.status, 401); assert.equal(data.calls.includes("revokeAll"), false);
 });
+test("additional allowedOrigins accept verified preview/production HTTPS origins while rejecting foreign or HTTP origins", async () => {
+  const data = setup();
+  data.policy.allowedOrigins = ["https://flaneur-preview.vercel.app"];
+  const previewReq = request({ action: "login", credential: "synthetic credential" }, { headers: { origin: "https://flaneur-preview.vercel.app" } });
+  assert.equal((await data.handler()(previewReq)).status, 200);
+  const foreignReq = request({ action: "login", credential: "synthetic credential" }, { headers: { origin: "https://evil.example" } });
+  assert.equal((await data.handler()(foreignReq)).status, 403);
+  data.policy.allowedOrigins = ["http://insecure.example"];
+  assert.throws(() => data.handler());
+});

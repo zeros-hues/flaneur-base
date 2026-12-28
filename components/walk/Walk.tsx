@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArchivalProcessLedger } from "@/components/loading/ArchivalLoadLedger";
 import { CyanotypeMapBloom } from "@/components/query/CyanotypeMapBloom";
 import { playHankoThud } from "@/lib/audio/hanko";
 import { useReducedMotion } from "@/lib/prefs";
@@ -61,20 +62,22 @@ function saveWalkJots(sessionId: string, jots: JotsByStop): void {
  * - 28px far-right peeking edge of the next folio on Stops 01 and 02 (desktop).
  * - Inline JOT A NEW THOUGHT editor (no modals) + FL / 02 dry-ink press + Finite Close (`◆`).
  */
-export function Walk() {
+export function Walk({ initialView = null }: { initialView?: WalkRead | null } = {}) {
   const reducedMotion = useReducedMotion();
 
-  const [view, setView] = useState<WalkRead | null>(null);
-  const [deckStops, setDeckStops] = useState<WalkCardView[]>([]);
+  const [view, setView] = useState<WalkRead | null>(initialView);
+  const [deckStops, setDeckStops] = useState<WalkCardView[]>(() =>
+    initialView?.session ? initialView.session.stops.slice(0, 3) : [],
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [timezone, setTimezone] = useState("");
+  const [timezone, setTimezone] = useState(() => initialView?.timezone ?? "");
   const [context, setContext] = useState("");
 
   // Finite folio navigation state
   const [activeIndex, setActiveIndex] = useState(0);
   const [maxVisited, setMaxVisited] = useState(0);
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useState(() => Boolean(initialView?.session?.completed));
   const [turnDir, setTurnDir] = useState<"forward" | "back">("forward");
   const [stampPressed, setStampPressed] = useState(false);
 
@@ -136,6 +139,12 @@ export function Walk() {
   }, [syncDeckFromRead]);
 
   useEffect(() => {
+    if (initialView) {
+      if (!initialView.timezone) {
+        setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      }
+      return;
+    }
     let alive = true;
     fetchWalk()
       .then((value) => {
@@ -149,7 +158,7 @@ export function Walk() {
     return () => {
       alive = false;
     };
-  }, [syncDeckFromRead]);
+  }, [initialView, syncDeckFromRead]);
 
   // Restore today's session jots once sessionId is known
   useEffect(() => {
@@ -523,17 +532,45 @@ export function Walk() {
 
         {!view && !error && (
           <div className="walk-status-wrap">
-            <p className="walk__loading" role="status">
-              <span className="walk__loading-glyph" aria-hidden="true">
-                ◇
-              </span>{" "}
-              Opening today&apos;s walk…
-            </p>
+            <ArchivalProcessLedger
+              eyebrow="THE WALK // FOLIO"
+              title="Opening today's walk."
+              steps={[
+                {
+                  id: "walk-session",
+                  label: "Checking today's fixed three-stop folio",
+                  detail: "Verifying session seal and resolved stops",
+                },
+              ]}
+              progress={0.45}
+            />
+          </div>
+        )}
+
+        {busy && view && !view.session && (
+          <div className="walk-status-wrap">
+            <ArchivalProcessLedger
+              eyebrow="THE WALK // CURATING"
+              title="Selecting three grounded stops."
+              steps={[
+                {
+                  id: "walk-scan",
+                  label: "Weighing forgotten threads, saves, and encounter intervals",
+                  detail: "Scoring stamped artifacts and people for today's finite trail",
+                },
+                {
+                  id: "walk-seal",
+                  label: "Sealing today's fixed three-stop Walk folio",
+                  detail: "Attaching verifiable source provenance to each stop",
+                },
+              ]}
+              progress={0.72}
+            />
           </div>
         )}
 
         {/* Start Walk Spread (when no session started today yet) */}
-        {view && !view.session && (
+        {view && !view.session && !busy && (
           <section className="walk-start" aria-label="Begin today's walk">
             <p className="walk-start__eyebrow">FL-02 · DAILY RESURFACING RITUAL</p>
             <h1 className="walk-start__title">A finite walk of three stops.</h1>

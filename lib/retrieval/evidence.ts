@@ -60,6 +60,12 @@ export interface Request {
   population?: { defined: boolean; total: number; indexed: number };
   /** Multi-tenant visibility filter: when set, reader restricts object_ref rows to these principals. */
   allowedPrincipals?: string[];
+  /** Optional object ID allowlist (e.g., active Walk stops) to avoid scanning the full archive. */
+  onlyObjectIds?: string[];
+  /** Optional body_text truncation limit in characters for lightweight candidate selection (e.g., Walk). */
+  artifactBodyLimit?: number;
+  /** Optional server-side progress reporter for streaming backend stages to the client. */
+  onStage?: (stage: { id: string; label: string; detail?: string }) => void;
   semanticScorer?: import("./semantic-types").SemanticScorer;
   patternInputData?: PatternInputPerson[];
 }

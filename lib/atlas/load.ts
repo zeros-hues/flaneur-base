@@ -35,6 +35,58 @@ export async function loadAtlas(allowedPrincipals?: string[] | null): Promise<At
         synthesisThemes: string[] | null;
         savedAt: string | null;
       }[]>`
+        with scoped_people as (
+          select p.id, p.name, p.headline, p.location, p.photo_url, p.first_captured_at
+          from public.person p
+          join public.object_ref r on r.id = p.id
+            and r.kind = 'person'
+            and r.archived_at is null
+            and r.attention_tier = 'stamped'
+          where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+            and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+          order by p.first_captured_at desc, p.id asc
+          limit 500
+        ),
+        primary_role as (
+          select distinct on (rl.person_id)
+            rl.person_id,
+            rl.domain,
+            org.display_name as organisation
+          from public.role rl
+          left join public.organisation org on org.id = rl.organisation_id
+          where rl.person_id in (select id from scoped_people)
+          order by rl.person_id, rl.is_primary desc, rl.is_current desc, rl.sort_index asc
+        ),
+        latest_specimen as (
+          select distinct on (cs.person_id)
+            cs.person_id,
+            cs.snapshot_id
+          from public.capture_specimen cs
+          where cs.kind = 'person' and cs.person_id in (select id from scoped_people)
+          order by cs.person_id, cs.extracted_at desc
+        ),
+        person_concepts as (
+          select rel.from_object_id as person_id, array_agg(distinct c.label) as concepts
+          from public.relationship rel
+          join public.concept c on c.id = rel.to_object_id
+          where rel.predicate = 'associated_with_concept'
+            and rel.state = 'active'
+            and rel.from_object_id in (select id from scoped_people)
+          group by rel.from_object_id
+        ),
+        person_synthesis as (
+          select distinct on (o.subject_id)
+            o.subject_id as person_id,
+            array(select jsonb_array_elements_text(o.structured_value->'recurring_themes')) as themes
+          from public.observation o
+          join public.object_ref orf on orf.id = o.id and orf.archived_at is null
+          where o.subject_id in (select id from scoped_people)
+            and o.truth_layer = 'inferred'
+            and o.field_key = ${PERSON_SYNTHESIS_FIELD_KEY}
+            and jsonb_typeof(o.structured_value->'recurring_themes') = 'array'
+            and not exists (select 1 from public.observation newer where newer.supersedes_id = o.id)
+          order by o.subject_id, o.recorded_at desc
+        )
         select
           p.id,
           p.name,
@@ -42,56 +94,17 @@ export async function loadAtlas(allowedPrincipals?: string[] | null): Promise<At
           p.location,
           p.photo_url as "photoUrl",
           to_char(p.first_captured_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "savedAt",
-          (
-            select rl.domain from public.role rl
-            where rl.person_id = p.id
-            order by rl.is_primary desc, rl.is_current desc, rl.sort_index asc
-            limit 1
-          ) as domain,
-          (
-            select org.display_name from public.role rl
-            join public.organisation org on org.id = rl.organisation_id
-            where rl.person_id = p.id
-            order by rl.is_primary desc, rl.is_current desc, rl.sort_index asc
-            limit 1
-          ) as organisation,
-          (
-            select cs.snapshot_id from public.capture_specimen cs
-            where cs.person_id = p.id and cs.kind = 'person'
-            order by cs.extracted_at desc
-            limit 1
-          ) as "specimenSnapshotId",
-          (
-            select array_agg(distinct c.label)
-            from public.relationship rel
-            join public.concept c on c.id = rel.to_object_id
-            where rel.from_object_id = p.id
-              and rel.predicate = 'associated_with_concept'
-              and rel.state = 'active'
-          ) as concepts,
-          (
-            select array(
-              select jsonb_array_elements_text(o.structured_value->'recurring_themes')
-            )
-            from public.observation o
-            join public.object_ref orf on orf.id = o.id and orf.archived_at is null
-            where o.subject_id = p.id
-              and o.truth_layer = 'inferred'
-              and o.field_key = ${PERSON_SYNTHESIS_FIELD_KEY}
-              and jsonb_typeof(o.structured_value->'recurring_themes') = 'array'
-              and not exists (select 1 from public.observation newer where newer.supersedes_id = o.id)
-            order by o.recorded_at desc
-            limit 1
-          ) as "synthesisThemes"
-        from public.person p
-        join public.object_ref r on r.id = p.id
-          and r.kind = 'person'
-          and r.archived_at is null
-          and r.attention_tier = 'stamped'
-        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-          and not exists (select 1 from public.object_alias a where a.former_object_id = p.id)
+          pr.domain,
+          pr.organisation,
+          ls.snapshot_id as "specimenSnapshotId",
+          pc.concepts,
+          ps.themes as "synthesisThemes"
+        from scoped_people p
+        left join primary_role pr on pr.person_id = p.id
+        left join latest_specimen ls on ls.person_id = p.id
+        left join person_concepts pc on pc.person_id = p.id
+        left join person_synthesis ps on ps.person_id = p.id
         order by p.first_captured_at desc, p.id asc
-        limit 500
       `,
       tx<{
         id: string;
@@ -106,51 +119,71 @@ export async function loadAtlas(allowedPrincipals?: string[] | null): Promise<At
         synthesisConcepts: string[] | null;
         savedAt: string | null;
       }[]>`
+        with scoped_artifacts as (
+          select
+            a.id,
+            left(a.body_text, 240) as body_preview,
+            a.author_headline_snapshot,
+            a.person_id,
+            a.source_url,
+            a.hashtags,
+            a.captured_at
+          from public.artifact a
+          join public.object_ref r on r.id = a.id
+            and r.kind = 'artifact'
+            and r.archived_at is null
+            and r.attention_tier = 'stamped'
+          where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
+            and not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
+          order by a.captured_at desc, a.id asc
+          limit 1000
+        ),
+        latest_specimen as (
+          select distinct on (cs.artifact_id)
+            cs.artifact_id,
+            cs.snapshot_id
+          from public.capture_specimen cs
+          where cs.kind = 'artifact' and cs.artifact_id in (select id from scoped_artifacts)
+          order by cs.artifact_id, cs.extracted_at desc
+        ),
+        artifact_concepts as (
+          select cl.artifact_id, array_agg(distinct c.label) as concepts
+          from public.concept_link cl
+          join public.concept c on c.id = cl.concept_id
+          where cl.artifact_id in (select id from scoped_artifacts)
+          group by cl.artifact_id
+        ),
+        artifact_synthesis as (
+          select distinct on (o.subject_id)
+            o.subject_id as artifact_id,
+            array(select jsonb_array_elements_text(o.structured_value->'concepts_and_domains')) as concepts
+          from public.observation o
+          join public.object_ref orf on orf.id = o.id and orf.archived_at is null
+          where o.subject_id in (select id from scoped_artifacts)
+            and o.truth_layer = 'inferred'
+            and o.field_key = ${DORMANT_POST_SYNTHESIS_FIELD_KEY}
+            and jsonb_typeof(o.structured_value->'concepts_and_domains') = 'array'
+            and not exists (select 1 from public.observation newer where newer.supersedes_id = o.id)
+          order by o.subject_id, o.recorded_at desc
+        )
         select
           a.id,
-          a.body_text as "bodyText",
+          a.body_preview as "bodyText",
           a.author_headline_snapshot as "authorHeadline",
           a.person_id as "personId",
           p.name as "personName",
           a.source_url as "sourceUrl",
           a.hashtags,
           to_char(a.captured_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "savedAt",
-          (
-            select cs.snapshot_id from public.capture_specimen cs
-            where cs.artifact_id = a.id and cs.kind = 'artifact'
-            order by cs.extracted_at desc
-            limit 1
-          ) as "specimenSnapshotId",
-          (
-            select array_agg(distinct c.label)
-            from public.concept_link cl
-            join public.concept c on c.id = cl.concept_id
-            where cl.artifact_id = a.id
-          ) as concepts,
-          (
-            select array(
-              select jsonb_array_elements_text(o.structured_value->'concepts_and_domains')
-            )
-            from public.observation o
-            join public.object_ref orf on orf.id = o.id and orf.archived_at is null
-            where o.subject_id = a.id
-              and o.truth_layer = 'inferred'
-              and o.field_key = ${DORMANT_POST_SYNTHESIS_FIELD_KEY}
-              and jsonb_typeof(o.structured_value->'concepts_and_domains') = 'array'
-              and not exists (select 1 from public.observation newer where newer.supersedes_id = o.id)
-            order by o.recorded_at desc
-            limit 1
-          ) as "synthesisConcepts"
-        from public.artifact a
-        join public.object_ref r on r.id = a.id
-          and r.kind = 'artifact'
-          and r.archived_at is null
-          and r.attention_tier = 'stamped'
+          ls.snapshot_id as "specimenSnapshotId",
+          ac.concepts,
+          asyn.concepts as "synthesisConcepts"
+        from scoped_artifacts a
         left join public.person p on p.id = a.person_id
-        where (${principals}::uuid[] is null or r.owner_principal_id = any(${principals}::uuid[]))
-          and not exists (select 1 from public.object_alias al where al.former_object_id = a.id)
+        left join latest_specimen ls on ls.artifact_id = a.id
+        left join artifact_concepts ac on ac.artifact_id = a.id
+        left join artifact_synthesis asyn on asyn.artifact_id = a.id
         order by a.captured_at desc, a.id asc
-        limit 1000
       `,
       tx<{ kind: string; count: number }[]>`
         select r.kind, count(*)::int as count

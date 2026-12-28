@@ -37,7 +37,9 @@ export function GuestWelcomeCard({
         setError(
           body?.error === "invalid_name"
             ? "Please enter a name between 1 and 40 characters."
-            : "Sandbox entry is temporarily unavailable. Please try again.",
+            : response.status === 403 || body?.error === "origin_not_allowed"
+              ? "This domain is not authorized for sandbox entry. Check APP_URL or HTTPS origin."
+              : "Sandbox entry is temporarily unavailable. Please try again.",
         );
         setBusy(false);
         return;

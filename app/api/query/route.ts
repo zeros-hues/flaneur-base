@@ -78,9 +78,54 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  try {
-    return Response.json(await runMemoryQuery(question, auth.session), { headers });
-  } catch {
-    return reply("query_unavailable", 503);
+  const wantsStream = request.headers.get("accept")?.includes("application/x-ndjson") ?? false;
+
+  if (!wantsStream) {
+    try {
+      return Response.json(await runMemoryQuery(question, auth.session), { headers });
+    } catch {
+      return reply("query_unavailable", 503);
+    }
   }
+
+  const encoder = new TextEncoder();
+  const startedAt = performance.now();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const push = (payload: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        } catch {
+          // Stream closed by client
+        }
+      };
+      try {
+        const data = await runMemoryQuery(question, auth.session, {
+          onProgress: (event) => push(event),
+        });
+        push({
+          type: "done",
+          elapsedMs: Math.max(1, Math.round(performance.now() - startedAt)),
+          data,
+        });
+      } catch {
+        push({ type: "error", error: "query_unavailable" });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // Already closed
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...headers,
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "x-accel-buffering": "no",
+    },
+  });
 }

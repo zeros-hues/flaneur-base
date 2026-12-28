@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { playSlipLockClick } from "@/lib/audio/hanko";
 import "./sandbox.css";
 
@@ -18,14 +18,20 @@ export function GuestSandboxBar({
   snapshotPosts,
   maxCaptures,
 }: GuestBarProps) {
+  const pathname = usePathname();
   const router = useRouter();
   const [savesCount, setSavesCount] = useState(initialSavesCount);
   const [paired, setPaired] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const isLoginRoute = pathname === "/login";
 
   useEffect(() => {
+    if (isLoginRoute) {
+      delete document.documentElement.dataset.guestBar;
+      return;
+    }
     document.documentElement.dataset.guestBar = "true";
     const syncPaired = () => {
       setPaired(document.documentElement.dataset.flaneurPaired === "true");
@@ -43,7 +49,9 @@ export function GuestSandboxBar({
       window.removeEventListener("flaneur:extension-ready", onReady);
       obs.disconnect();
     };
-  }, []);
+  }, [isLoginRoute]);
+
+  if (isLoginRoute) return null;
 
   async function handleClearSaves() {
     if (clearing) return;

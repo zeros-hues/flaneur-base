@@ -1,40 +1,20 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getOwnerSessionRuntime } from "@/lib/session/runtime";
-import { SESSION_COOKIE_V2 } from "@/lib/session/service";
+import { sql } from "@/lib/db";
+import { getOwnerSessionRuntime, resolveAllowedSessionOrigins } from "@/lib/session/runtime";
+import { postgresSessionStore } from "@/lib/session/postgres";
+import { authenticateSession, sessionCookie, SESSION_COOKIE_V2 } from "@/lib/session/service";
 import { dashboardRequestGuard } from "@/lib/session/dashboard-guard";
 import type { SessionContext } from "@/lib/session/tenancy";
 
 export type { SessionContext } from "@/lib/session/tenancy";
 
+const sessionStore = postgresSessionStore(sql);
+
 export function allowedSessionOrigins(): string[] {
-  const candidates = [
-    process.env.OWNER_SESSION_ORIGIN,
-    process.env.APP_URL,
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined,
-    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
-  ];
-  const valid: string[] = [];
-  for (const raw of candidates) {
-    if (!raw) continue;
-    try {
-      const parsed = new URL(raw);
-      if (
-        parsed.protocol === "https:" &&
-        !parsed.username &&
-        !parsed.password &&
-        parsed.pathname === "/" &&
-        !parsed.search &&
-        !parsed.hash
-      ) {
-        if (!valid.includes(parsed.origin)) valid.push(parsed.origin);
-      }
-    } catch {
-      // ignore invalid candidate
-    }
-  }
-  return valid;
+  return resolveAllowedSessionOrigins();
 }
 
 export function isAllowedBrowserOrigin(request: Request): boolean {
@@ -49,21 +29,46 @@ export function isAllowedBrowserOrigin(request: Request): boolean {
   return true;
 }
 
-/** Resolve the authenticated Owner or Guest session from Next.js cookies without redirecting. */
-export async function getSessionContext(): Promise<SessionContext | null> {
-  const value = (await cookies()).get(SESSION_COOKIE_V2)?.value;
+/**
+ * Resolves a session token directly against Postgres without requiring OWNER_PASSWORD_HASH
+ * or OWNER_SESSION_ORIGIN to be valid — preventing misconfigured owner env vars from
+ * breaking guest sandbox sessions into an infinite login loop.
+ */
+async function resolveSessionToken(
+  token: string | null,
+  required: "read" | "write" = "read",
+): Promise<SessionContext | null> {
+  if (!token) return null;
+  const grant = await authenticateSession(token, sessionStore, required);
+  if (!grant) return null;
+  if (grant.role === "guest") {
+    return {
+      principalId: grant.principalId.toLowerCase(),
+      role: "guest",
+      displayName: grant.displayName ?? null,
+    };
+  }
+  const ownerPrincipalId = (process.env.OWNER_PRINCIPAL_ID ?? "").trim().toLowerCase();
+  if (!ownerPrincipalId || grant.principalId.toLowerCase() !== ownerPrincipalId) {
+    return null;
+  }
+  return {
+    principalId: ownerPrincipalId,
+    role: "owner",
+    displayName: grant.displayName ?? "Owner",
+  };
+}
+
+/** Resolve the authenticated Owner or Guest session from Next.js cookies without redirecting (memoized per request). */
+export const getSessionContext = cache(async (): Promise<SessionContext | null> => {
+  const value = (await cookies()).get(SESSION_COOKIE_V2)?.value ?? null;
   if (!value) return null;
   try {
-    return await getOwnerSessionRuntime().resolveSession(
-      new Request("https://session.internal", {
-        headers: { cookie: SESSION_COOKIE_V2 + "=" + value },
-      }),
-      "read",
-    );
+    return await resolveSessionToken(value, "read");
   } catch {
     return null;
   }
-}
+});
 
 /** Resolve an API request's authenticated Owner or Guest session with CSRF origin checks. */
 export async function authorizeApiSession(
@@ -80,7 +85,7 @@ export async function authorizeApiSession(
   }
   const required = options.required ?? (["GET", "HEAD"].includes(request.method) ? "read" : "write");
   try {
-    const session = await getOwnerSessionRuntime().resolveSession(request, required);
+    const session = await resolveSessionToken(sessionCookie(request), required);
     if (!session) {
       return { ok: false, response: Response.json({ error: "unauthorised" }, { status: 401, headers }) };
     }
@@ -93,15 +98,12 @@ export async function authorizeApiSession(
   }
 }
 
-/** Dashboard routes accept revocable owner or guest sessions. Capture has its own guard. */
+/** Dashboard routes accept revocable owner sessions. Capture has its own guard. */
 export async function unauthorisedResponse(request: Request): Promise<Response | null> {
   try {
     const allowed = allowedSessionOrigins();
     const supplied = request.headers.get("origin");
-    const matchedOrigin =
-      supplied && allowed.includes(supplied)
-        ? supplied
-        : (process.env.OWNER_SESSION_ORIGIN ?? allowed[0] ?? "");
+    const matchedOrigin = supplied && allowed.includes(supplied) ? supplied : (allowed[0] ?? "");
     return await dashboardRequestGuard(request, getOwnerSessionRuntime(), matchedOrigin);
   } catch {
     return Response.json({ error: "session_unavailable" }, { status: 503, headers: { "cache-control": "no-store" } });
@@ -114,9 +116,9 @@ export async function ownerOnlyResponse(request: Request): Promise<Response | nu
   return auth.ok ? null : auth.response;
 }
 
-/** Pages revalidate identity, permission, expiry and revocation on every request. */
+/** Pages revalidate identity, permission, expiry and revocation on every request (sharing per-request cookie lookup). */
 export async function requireSession(options: { nextPath?: string; ownerOnly?: boolean } = {}): Promise<SessionContext> {
-  const value = (await cookies()).get(SESSION_COOKIE_V2)?.value;
+  const value = (await cookies()).get(SESSION_COOKIE_V2)?.value ?? null;
   const fallback = options.ownerOnly
     ? "/login"
     : options.nextPath
@@ -125,12 +127,7 @@ export async function requireSession(options: { nextPath?: string; ownerOnly?: b
   if (!value) redirect(fallback);
   let session: SessionContext | null = null;
   try {
-    session = await getOwnerSessionRuntime().resolveSession(
-      new Request("https://session.internal", {
-        headers: { cookie: SESSION_COOKIE_V2 + "=" + value },
-      }),
-      "read",
-    );
+    session = await getSessionContext();
   } catch {
     throw new Error("SESSION_UNAVAILABLE");
   }

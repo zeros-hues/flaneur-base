@@ -59,6 +59,23 @@
 .login-sheet__actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.login-sheet__back {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--margin-text);
+  text-decoration: none;
+  transition: color var(--motion-utility) var(--ease-ink);
+}
+
+.login-sheet__back:hover,
+.login-sheet__back:focus-visible {
+  color: var(--ink-blue);
+  outline: none;
 }
 
 .login-sheet__submit {

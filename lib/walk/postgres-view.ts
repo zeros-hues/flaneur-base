@@ -10,12 +10,18 @@ export async function readWalkViewTransaction(tx:postgres.TransactionSql,ownerId
    and local_day=(clock_timestamp() at time zone ${anchor.timezone})::date`;
  if(!current)return {timezone:anchor.timezone,session:null};
  const session=await loadWalkSessionTransaction(tx,current.id,ownerId);
- const shown=await tx`select e.stop_id from public.attention_event e join public.walk_stop t on t.id=e.stop_id
-   where t.session_id=${session.id} and e.kind='shown'`;
  const principals = ownerId.toLowerCase() === DEMO_SNAPSHOT_PRINCIPAL_ID
    ? [DEMO_SNAPSHOT_PRINCIPAL_ID]
    : [DEMO_SNAPSHOT_PRINCIPAL_ID, ownerId.toLowerCase()];
- return presentWalk(session,await contextualCandidatesTransaction(tx, principals),new Set(shown.map(row=>row.stop_id)));
+ const stopObjectIds = [...new Set(session.stops.map((s) => s.objectId))];
+ const [shown, candidates] = await Promise.all([
+   tx`select e.stop_id from public.attention_event e join public.walk_stop t on t.id=e.stop_id
+     where t.session_id=${session.id} and e.kind='shown'`,
+   stopObjectIds.length > 0
+     ? contextualCandidatesTransaction(tx, principals, { onlyObjectIds: stopObjectIds })
+     : Promise.resolve([]),
+ ]);
+ return presentWalk(session, candidates, new Set(shown.map(row=>row.stop_id)));
 }
 export function postgresWalkView(connection:ReturnType<typeof postgres>){
  return async(ownerId:string)=>{

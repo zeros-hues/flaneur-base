@@ -1823,7 +1823,7 @@
 
 @media (max-width: 420px) {
   .street {
-    padding: 0 14px 64px;
+    padding: var(--chrome-offset) 14px 64px;
   }
 
   .street-headline {

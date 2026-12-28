@@ -68,50 +68,94 @@ export interface GuestSandboxSummary {
   hasPairingToken: boolean;
 }
 
-export async function getGuestSandboxSummary(
-  connection: ReturnType<typeof postgres>,
-  principalId: string,
-): Promise<GuestSandboxSummary> {
-  const pid = principalId.toLowerCase();
-  const [counts] = await connection<{
-    guestArtifacts: number;
-    guestPeople: number;
+const SNAPSHOT_STATS_TTL_MS = 5 * 60 * 1000;
+let cachedSnapshotCounts:
+  | {
+      snapshotArtifacts: number;
+      snapshotPeople: number;
+      snapshotDormant: number;
+      snapshotVoices: number;
+      storedAt: number;
+    }
+  | null = null;
+
+/** Cached aggregate counts for the immutable pre-seeded demo snapshot (5-minute TTL). */
+export async function getFrozenSnapshotStats(connection: ReturnType<typeof postgres>) {
+  if (cachedSnapshotCounts && Date.now() - cachedSnapshotCounts.storedAt < SNAPSHOT_STATS_TTL_MS) {
+    return cachedSnapshotCounts;
+  }
+  const [row] = await connection<{
     snapshotArtifacts: number;
+    snapshotPeople: number;
+    snapshotDormant: number;
     snapshotVoices: number;
-    captureCount: number;
-    maxCaptures: number;
-    hasPairingToken: boolean;
   }[]>`
     select
-      (select count(*)::int from public.object_ref r
-       where r.owner_principal_id = ${pid}::uuid and r.kind = 'artifact' and r.archived_at is null) as "guestArtifacts",
-      (select count(*)::int from public.object_ref r
-       where r.owner_principal_id = ${pid}::uuid and r.kind = 'person' and r.archived_at is null) as "guestPeople",
       (select count(*)::int from public.object_ref r
        where r.owner_principal_id = ${DEMO_SNAPSHOT_PRINCIPAL_ID}::uuid and r.kind = 'artifact'
          and r.archived_at is null and r.attention_tier = 'stamped'
          and not exists (select 1 from public.object_alias al where al.former_object_id = r.id)) as "snapshotArtifacts",
+      (select count(*)::int from public.object_ref r
+       where r.owner_principal_id = ${DEMO_SNAPSHOT_PRINCIPAL_ID}::uuid and r.kind = 'person'
+         and r.archived_at is null and r.attention_tier = 'stamped'
+         and not exists (select 1 from public.object_alias al where al.former_object_id = r.id)) as "snapshotPeople",
+      (select count(*)::int from public.object_ref r
+       where r.owner_principal_id = ${DEMO_SNAPSHOT_PRINCIPAL_ID}::uuid and r.kind in ('person', 'artifact')
+         and r.archived_at is null and r.attention_tier = 'dormant'
+         and not exists (select 1 from public.object_alias al where al.former_object_id = r.id)) as "snapshotDormant",
       (select count(distinct lower(trim(coalesce(p.name, a.author_headline_snapshot))))::int
        from public.artifact a
        join public.object_ref r on r.id = a.id and r.kind = 'artifact' and r.archived_at is null
          and r.attention_tier = 'stamped' and r.owner_principal_id = ${DEMO_SNAPSHOT_PRINCIPAL_ID}::uuid
        left join public.person p on p.id = a.person_id
-       where coalesce(trim(p.name), trim(a.author_headline_snapshot), '') <> '') as "snapshotVoices",
-      coalesce((select max(capture_count)::int from auth.guest_capture_token where principal_id = ${pid}::uuid), 0) as "captureCount",
-      coalesce((select max(max_captures)::int from auth.guest_capture_token where principal_id = ${pid}::uuid), ${GUEST_MAX_CAPTURES}) as "maxCaptures",
-      exists(
-        select 1 from auth.guest_capture_token
-        where principal_id = ${pid}::uuid and revoked_at is null and expires_at > clock_timestamp()
-      ) as "hasPairingToken"
+       where coalesce(trim(p.name), trim(a.author_headline_snapshot), '') <> '') as "snapshotVoices"
   `;
+  cachedSnapshotCounts = {
+    snapshotArtifacts: row?.snapshotArtifacts ?? 0,
+    snapshotPeople: row?.snapshotPeople ?? 0,
+    snapshotDormant: row?.snapshotDormant ?? 0,
+    snapshotVoices: row?.snapshotVoices ?? 0,
+    storedAt: Date.now(),
+  };
+  return cachedSnapshotCounts;
+}
+
+export async function getGuestSandboxSummary(
+  connection: ReturnType<typeof postgres>,
+  principalId: string,
+): Promise<GuestSandboxSummary> {
+  const pid = principalId.toLowerCase();
+  const [snapshot, guestRows] = await Promise.all([
+    getFrozenSnapshotStats(connection),
+    connection<{
+      guestArtifacts: number;
+      guestPeople: number;
+      captureCount: number;
+      maxCaptures: number;
+      hasPairingToken: boolean;
+    }[]>`
+      select
+        (select count(*)::int from public.object_ref r
+         where r.owner_principal_id = ${pid}::uuid and r.kind = 'artifact' and r.archived_at is null) as "guestArtifacts",
+        (select count(*)::int from public.object_ref r
+         where r.owner_principal_id = ${pid}::uuid and r.kind = 'person' and r.archived_at is null) as "guestPeople",
+        coalesce((select max(capture_count)::int from auth.guest_capture_token where principal_id = ${pid}::uuid), 0) as "captureCount",
+        coalesce((select max(max_captures)::int from auth.guest_capture_token where principal_id = ${pid}::uuid), ${GUEST_MAX_CAPTURES}) as "maxCaptures",
+        exists(
+          select 1 from auth.guest_capture_token
+          where principal_id = ${pid}::uuid and revoked_at is null and expires_at > clock_timestamp()
+        ) as "hasPairingToken"
+    `,
+  ]);
+  const counts = guestRows[0];
   const guestArtifacts = counts?.guestArtifacts ?? 0;
   const guestPeople = counts?.guestPeople ?? 0;
   return {
     guestArtifacts,
     guestPeople,
     guestSavesTotal: guestArtifacts + guestPeople,
-    snapshotArtifacts: counts?.snapshotArtifacts ?? 0,
-    snapshotVoices: counts?.snapshotVoices ?? 0,
+    snapshotArtifacts: snapshot.snapshotArtifacts,
+    snapshotVoices: snapshot.snapshotVoices,
     captureCount: counts?.captureCount ?? 0,
     maxCaptures: counts?.maxCaptures ?? GUEST_MAX_CAPTURES,
     hasPairingToken: counts?.hasPairingToken ?? false,
